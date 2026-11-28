@@ -89,15 +89,19 @@ func (s *nodeServer) Prepare(ctx context.Context, req *pb.PrepareRequest) (*pb.E
 		return nil, err
 	}
 
-	// 4 : nouvelles parts en attente.
+	// 4 : nouvelles parts en attente, écrites en une seule transaction. Si le nœud
+	// s'arrête ici, aucune part n'est en attente et HasPending ne fera pas croire à un
+	// Prepare terminé alors que seule une partie des fichiers a été renouvelée.
+	pending := make([]storage.FileShare, 0, len(files))
 	for _, fs := range files {
 		share, err := refreshShare(fs.Share, received[fs.FileID], req.Epoch)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "fichier %s : %v", fs.FileID, err)
 		}
-		if err := s.store.PutPendingShare(fs.FileID, share); err != nil {
-			return nil, storageError(err)
-		}
+		pending = append(pending, storage.FileShare{FileID: fs.FileID, Share: share})
+	}
+	if err := s.store.PutPendingShares(pending); err != nil {
+		return nil, storageError(err)
 	}
 	return &pb.EpochResponse{}, nil
 }

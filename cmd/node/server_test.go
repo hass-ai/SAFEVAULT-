@@ -49,7 +49,7 @@ type testPKI struct {
 	serial int64
 }
 
-func newPKI(t *testing.T) *testPKI {
+func newPKI(t testing.TB) *testPKI {
 	t.Helper()
 	ca, key := newCA(t)
 	pool := x509.NewCertPool()
@@ -59,7 +59,7 @@ func newPKI(t *testing.T) *testPKI {
 
 // issue signe un certificat au nom name (champ CN), valable pour 127.0.0.1, utilisable
 // comme certificat serveur et client, comme ceux de scripts/gen_certs.sh.
-func (p *testPKI) issue(t *testing.T, name string) tls.Certificate {
+func (p *testPKI) issue(t testing.TB, name string) tls.Certificate {
 	t.Helper()
 	p.serial++
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -81,7 +81,7 @@ func (p *testPKI) issue(t *testing.T, name string) tls.Certificate {
 
 // dial ouvre une connexion TLS vers addr. Avec un certificat non nil, la connexion est
 // authentifiée des deux côtés (mTLS).
-func (p *testPKI) dial(t *testing.T, addr string, cert *tls.Certificate) *grpc.ClientConn {
+func (p *testPKI) dial(t testing.TB, addr string, cert *tls.Certificate) *grpc.ClientConn {
 	t.Helper()
 	config := &tls.Config{RootCAs: p.pool, MinVersion: tls.VersionTLS13}
 	if cert != nil {
@@ -104,7 +104,7 @@ func startNode(t *testing.T) *testNode {
 }
 
 // startNodeWith lance le nœud x avec un certificat "node-x" signé par la CA pki.
-func startNodeWith(t *testing.T, pki *testPKI, x uint32) *testNode {
+func startNodeWith(t testing.TB, pki *testPKI, x uint32) *testNode {
 	t.Helper()
 	cert := pki.issue(t, nodeName(x))
 
@@ -127,20 +127,20 @@ func startNodeWith(t *testing.T, pki *testPKI, x uint32) *testNode {
 }
 
 // renewalAs renvoie un client Renewal qui se présente avec le certificat name.
-func (n *testNode) renewalAs(t *testing.T, name string) pb.RenewalClient {
+func (n *testNode) renewalAs(t testing.TB, name string) pb.RenewalClient {
 	t.Helper()
 	cert := n.pki.issue(t, name)
 	return pb.NewRenewalClient(n.pki.dial(t, n.addr, &cert))
 }
 
 // epochAs renvoie un client Epoch qui se présente avec le certificat name.
-func (n *testNode) epochAs(t *testing.T, name string) pb.EpochClient {
+func (n *testNode) epochAs(t testing.TB, name string) pb.EpochClient {
 	t.Helper()
 	cert := n.pki.issue(t, name)
 	return pb.NewEpochClient(n.pki.dial(t, n.addr, &cert))
 }
 
-func newCA(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey) {
+func newCA(t testing.TB) (*x509.Certificate, *ecdsa.PrivateKey) {
 	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	template := &x509.Certificate{

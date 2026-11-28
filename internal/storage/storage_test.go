@@ -79,6 +79,41 @@ func TestOwner(t *testing.T) {
 	}
 }
 
+// Un lot de parts en attente est écrit en entier ou pas du tout : sinon HasPending
+// prendrait une époque à moitié préparée pour un Prepare terminé.
+func TestPutPendingSharesAtomic(t *testing.T) {
+	s := openStore(t)
+	s.PutShare("f1", Share{X: 2, Value: []byte("e1"), Epoch: 1})
+	s.PutShare("f2", Share{X: 2, Value: []byte("e1"), Epoch: 1})
+
+	err := s.PutPendingShares([]FileShare{
+		{FileID: "f1", Share: Share{X: 2, Value: []byte("e2"), Epoch: 2}},
+		{FileID: "../f2", Share: Share{X: 2, Value: []byte("e2"), Epoch: 2}},
+	})
+	if !errors.Is(err, ErrInvalidFileID) {
+		t.Fatalf("erreur %v, attendue ErrInvalidFileID", err)
+	}
+	if pending, _ := s.HasPending(2); pending {
+		t.Fatal("une part du lot refusé est restée en attente")
+	}
+
+	err = s.PutPendingShares([]FileShare{
+		{FileID: "f1", Share: Share{X: 2, Value: []byte("e2"), Epoch: 2}},
+		{FileID: "f2", Share: Share{X: 2, Value: []byte("e2"), Epoch: 2}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CommitEpoch(2); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"f1", "f2"} {
+		if got, _ := s.Share(f); got.Epoch != 2 {
+			t.Fatalf("%s en service à l'époque %d, attendue 2", f, got.Epoch)
+		}
+	}
+}
+
 func TestCommitEpoch(t *testing.T) {
 	s := openStore(t)
 

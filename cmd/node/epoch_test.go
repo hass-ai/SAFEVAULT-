@@ -23,7 +23,7 @@ type testCluster struct {
 	coordinators []pb.EpochClient // un client Epoch par nœud, avec le certificat "coordinator"
 }
 
-func startCluster(t *testing.T, n int) *testCluster {
+func startCluster(t testing.TB, n int) *testCluster {
 	t.Helper()
 	pki := newPKI(t)
 	c := &testCluster{}
@@ -62,7 +62,7 @@ func (c *testCluster) deposit(t *testing.T, fileID string, epoch uint64) *edward
 }
 
 // prepareAll appelle Prepare en parallèle sur tous les nœuds, comme le coordinateur.
-func (c *testCluster) prepareAll(t *testing.T, ctx context.Context, epoch uint64, participants []*pb.Participant) []error {
+func (c *testCluster) prepareAll(t testing.TB, ctx context.Context, epoch uint64, participants []*pb.Participant) []error {
 	t.Helper()
 	errs := make([]error, len(c.nodes))
 	var wg sync.WaitGroup
@@ -75,7 +75,7 @@ func (c *testCluster) prepareAll(t *testing.T, ctx context.Context, epoch uint64
 	return errs
 }
 
-func (c *testCluster) commitAll(t *testing.T, epoch uint64) {
+func (c *testCluster) commitAll(t testing.TB, epoch uint64) {
 	t.Helper()
 	for _, client := range c.coordinators {
 		if _, err := client.Commit(context.Background(), &pb.EpochRequest{Epoch: epoch}); err != nil {

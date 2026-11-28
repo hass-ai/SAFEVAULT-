@@ -435,12 +435,35 @@ func (s *Store) HasPending(epoch uint64) (bool, error) {
 // PutPendingShare enregistre la nouvelle part calculée pendant un renouvellement,
 // sans toucher à la part en service.
 func (s *Store) PutPendingShare(fileID string, share Share) error {
-	if !validKey(fileID) {
-		return ErrInvalidFileID
+	return s.PutPendingShares([]FileShare{{FileID: fileID, Share: share}})
+}
+
+// PutPendingShares enregistre en une seule transaction les nouvelles parts de plusieurs
+// fichiers : toutes sont écrites, ou aucune. Un renouvellement interrompu ne laisse donc
+// jamais une époque à moitié préparée, ce dont dépend HasPending. Une seule transaction
+// évite aussi une synchronisation disque par fichier, qui dominait la durée de Prepare.
+func (s *Store) PutPendingShares(shares []FileShare) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
 	}
-	_, err := s.db.Exec(`INSERT OR REPLACE INTO shares (file_id, epoch, x, value, status) VALUES (?, ?, ?, ?, ?)`,
-		fileID, share.Epoch, share.X, share.Value, StatusPending)
-	return err
+	defer tx.Rollback()
+
+	stmt, err := tx.Prepare(`INSERT OR REPLACE INTO shares (file_id, epoch, x, value, status) VALUES (?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, fs := range shares {
+		if !validKey(fs.FileID) {
+			return ErrInvalidFileID
+		}
+		if _, err := stmt.Exec(fs.FileID, fs.Share.Epoch, fs.Share.X, fs.Share.Value, StatusPending); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // CommitEpoch valide les parts en attente de l'époque epoch : elles deviennent les parts
