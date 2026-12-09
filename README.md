@@ -38,8 +38,9 @@ temps limitée pour réunir ses `t` parts.
 ### Déposer et relire
 
 1. Le client tire un secret aléatoire, en dérive une clé AES-256 et chiffre le fichier
-   par blocs de 1 Mio. Le contenu est d'abord complété jusqu'à une taille arrondie
-   (puissance de 2, au moins 64 Kio) pour ne pas révéler la taille exacte.
+   par blocs de 1 Mio. Le contenu est d'abord précédé de sa taille réelle (8 octets) et
+   complété par des zéros jusqu'à une taille arrondie (méthode Padmé, au moins 64 Kio) :
+   les serveurs ne connaissent la taille qu'à 3 % près, pour un surcoût d'au plus 3 %.
 2. Le secret est découpé par le **partage de Shamir** : un polynôme aléatoire de degré
    `t − 1` dont le secret est la valeur en 0 ; la part du serveur `i` est sa valeur en `i`.
 3. Chaque serveur reçoit sa part et les blocs chiffrés. Le coordinateur ne reçoit que des
@@ -87,7 +88,7 @@ clé privée de personne.
   serveur ; l'accès est coupé, ainsi que tous ceux que la personne avait donnés.
 - **Versions** : chaque version a son propre secret ; les anciennes restent lisibles.
 - **Groupes** : on partage avec `@groupe` en une commande ; le client signe une
-  autorisation par membre.
+  autorisation par membre. Les groupes restent sur le poste de l'utilisateur.
 - **Transfert** : le propriétaire peut donner le fichier à un autre utilisateur ; les
   accès qu'il avait donnés restent valables.
 - **Empreintes** : avant de partager, le client affiche l'empreinte de la clé du
@@ -97,9 +98,18 @@ clé privée de personne.
 ### Ce que voit le coordinateur
 
 Ni le contenu, ni les clés, ni les parts, ni les noms de fichiers (chiffrés pour chaque
-utilisateur qui y a accès), ni leur taille exacte. Il voit qui dépose, qui partage avec
-qui, quand, et combien de fichiers chacun possède. Le détail est dans
-[docs/partage.md](docs/partage.md) et [docs/metadata.md](docs/metadata.md).
+utilisateur qui y a accès), ni leur taille exacte, ni les **droits** : chaque autorisation
+est rangée chiffrée, lisible seulement par son destinataire, celui qui l'a donnée et le
+propriétaire. Pour agir (nouvelle version, renommage, suppression), on lui présente son
+autorisation, qu'il vérifie sans la garder. Il ne connaît pas non plus les groupes.
+
+Il voit encore **qui partage avec qui, et quand** : cacher ces relations demanderait des
+techniques beaucoup plus lourdes (lecture privée d'information, réseaux de mélange).
+
+**Qui décide :** le propriétaire signe les accès, le coordinateur les range et les
+distribue, et **chaque serveur de stockage vérifie lui-même** l'identité et les droits
+avant de donner une part. Il n'y a pas de point unique qui accorde les accès. Le détail
+est dans [docs/partage.md](docs/partage.md) et [docs/metadata.md](docs/metadata.md).
 
 ## Garanties et limites
 
