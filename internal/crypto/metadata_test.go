@@ -67,13 +67,12 @@ func TestSharedName(t *testing.T) {
 }
 
 func TestPadding(t *testing.T) {
-	for _, n := range []int{0, 1, 100, MinPaddedSize - 8, MinPaddedSize - 7, 1 << 20, 3<<20 + 5} {
+	for _, n := range []int{0, 1, 100, MinPaddedSize - 8, MinPaddedSize - 7, 1 << 20, 1_200_000, 3<<20 + 5} {
 		data := make([]byte, n)
 		rand.Read(data)
 		padded := Pad(data)
-		size := len(padded)
-		if size < MinPaddedSize || size&(size-1) != 0 || size < n+8 || (size > MinPaddedSize && size/2 >= n+8) {
-			t.Fatalf("n = %d : taille arrondie %d", n, size)
+		if len(padded) != PaddedSize(n) || len(padded) < n+8 || len(padded) < MinPaddedSize {
+			t.Fatalf("n = %d : taille arrondie %d", n, len(padded))
 		}
 		got, err := Unpad(padded)
 		if err != nil || !bytes.Equal(got, data) {
@@ -81,14 +80,40 @@ func TestPadding(t *testing.T) {
 		}
 	}
 
-	// Deux fichiers de tailles proches ont la même taille visible.
-	if PaddedSize(70_000) != PaddedSize(120_000) {
-		t.Fatal("les tailles 70 000 et 120 000 devraient être confondues")
+	// En dessous du minimum, toutes les tailles sont confondues.
+	if PaddedSize(0) != MinPaddedSize || PaddedSize(MinPaddedSize-8) != MinPaddedSize {
+		t.Fatal("les petits fichiers doivent tous faire 64 Kio")
+	}
+	// Exemple de la présentation : 1 200 000 octets deviennent 1 212 416 (37 × 32 Kio).
+	if got := PaddedSize(1_200_000 - 8); got != 1_212_416 {
+		t.Fatalf("PaddedSize(1,2 Mo) = %d, attendu 1 212 416", got)
 	}
 
 	bad := Pad([]byte("abc"))
 	bad[0] = 0xff
 	if _, err := Unpad(bad); !errors.Is(err, ErrPadding) {
 		t.Fatalf("en-tête invalide accepté : %v", err)
+	}
+}
+
+// TestPadmeOverhead vérifie les deux propriétés de Padmé sur toutes nos tailles : un
+// surcoût d'au plus 1/32 (3,1 %), et peu de tailles visibles possibles (32 par doublement
+// de taille), contre une seule pour la puissance de 2 et toutes sans remplissage.
+func TestPadmeOverhead(t *testing.T) {
+	sizes := map[int]bool{}
+	for l := 1 << 20; l < 2<<20; l += 997 {
+		p := PaddedSize(l - lengthHeader)
+		if p < l || float64(p-l) > float64(l)/32 {
+			t.Fatalf("L = %d : taille arrondie %d, surcoût trop grand", l, p)
+		}
+		sizes[p] = true
+	}
+	if len(sizes) > 33 {
+		t.Fatalf("%d tailles visibles entre 1 et 2 Mio, attendu au plus 33", len(sizes))
+	}
+	for _, l := range []int{70_000, 5 << 20, 100 << 20, 1 << 30} {
+		if p := PaddedSize(l); float64(p-l-lengthHeader) > float64(l)/32 {
+			t.Fatalf("L = %d : surcoût %d", l, p-l)
+		}
 	}
 }

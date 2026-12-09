@@ -5,8 +5,9 @@ package crypto
 //   - le nom d'un fichier est chiffré côté client. Pour le propriétaire, avec une clé
 //     dérivée de sa clé privée Ed25519 ; pour un destinataire de partage, avec sa clé
 //     publique (X25519 éphémère + HKDF + AES-GCM), si bien que lui seul peut le lire ;
-//   - le contenu est complété par du remplissage jusqu'à une taille arrondie : le
-//     coordinateur et les nœuds ne voient que l'ordre de grandeur de la taille.
+//   - le contenu est précédé de sa taille réelle (8 octets) et complété par des zéros
+//     jusqu'à une taille arrondie (Padmé, voir PaddedSize) : le coordinateur et les nœuds
+//     ne connaissent la taille qu'à 3 % près.
 
 import (
 	"crypto/aes"
@@ -20,6 +21,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math/bits"
 
 	"filippo.io/edwards25519"
 )
@@ -165,14 +167,25 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 
 // ---------- Remplissage ----------
 
-// PaddedSize renvoie la taille arrondie d'un contenu de n octets : la plus petite
-// puissance de 2 (au moins MinPaddedSize) qui contient n octets et l'en-tête de taille.
+// PaddedSize renvoie la taille arrondie d'un contenu de n octets, en-tête de taille
+// compris, selon Padmé (Nikitin et al., « Reducing Metadata Leakage from Encrypted Files
+// and Communication with PURBs », PETS 2019) : comme en notation scientifique, on ne
+// garde que les bits de poids fort de la taille et on arrondit les autres vers le haut.
+//
+// Pour une longueur L avec 2^E ≤ L < 2^(E+1), on garde S = ⌊log2 E⌋ + 1 bits et on
+// arrondit L au multiple de 2^(E-S) supérieur. Le surcoût est d'au plus 2^-S, soit
+// 3 % de 64 Kio à 4 Gio (S = 5), contre 100 % pour un arrondi à la puissance de 2 ; un
+// serveur ne connaît la taille qu'à ce pourcentage près. En dessous de MinPaddedSize,
+// tous les fichiers ont la même taille.
 func PaddedSize(n int) int {
-	size := MinPaddedSize
-	for size < n+lengthHeader {
-		size *= 2
+	l := n + lengthHeader
+	if l <= MinPaddedSize {
+		return MinPaddedSize
 	}
-	return size
+	e := bits.Len(uint(l)) - 1 // 2^e ≤ l < 2^(e+1)
+	s := bits.Len(uint(e))     // ⌊log2 e⌋ + 1
+	mask := 1<<(e-s) - 1
+	return (l + mask) &^ mask
 }
 
 // Pad renvoie data précédé de sa taille réelle et complété par des zéros jusqu'à
