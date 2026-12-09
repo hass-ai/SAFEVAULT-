@@ -252,37 +252,6 @@ func (a *app) openName(sealed []byte) string {
 	return "(nom illisible)"
 }
 
-// resolve trouve un fichier accessible à partir de son identifiant, du début de son
-// identifiant (au moins 4 caractères) ou de son nom.
-func (a *app) resolve(ref string) (*pb.FileInfo, string, error) {
-	resp, err := a.coord.ListFiles(a.ctx, &pb.ListFilesRequest{})
-	if err != nil {
-		return nil, "", err
-	}
-	var matches []*pb.FileInfo
-	for _, f := range resp.Files {
-		if f.FileId == ref {
-			return f, a.openName(f.EncryptedName), nil
-		}
-	}
-	for _, f := range resp.Files {
-		if (len(ref) >= 4 && strings.HasPrefix(f.FileId, ref)) || a.openName(f.EncryptedName) == ref {
-			matches = append(matches, f)
-		}
-	}
-	switch len(matches) {
-	case 0:
-		return nil, "", fmt.Errorf("aucun fichier « %s » parmi vos fichiers (voir « client ls »)", ref)
-	case 1:
-		return matches[0], a.openName(matches[0].EncryptedName), nil
-	}
-	var ids []string
-	for _, f := range matches {
-		ids = append(ids, f.FileId)
-	}
-	return nil, "", fmt.Errorf("« %s » désigne plusieurs fichiers, précisez l'identifiant : %s", ref, strings.Join(ids, ", "))
-}
-
 // describe rend une erreur gRPC lisible.
 func describe(err error) string {
 	st, ok := status.FromError(err)

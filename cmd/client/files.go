@@ -23,23 +23,23 @@ func runList(cfg Config) error {
 	}
 	defer a.close()
 
-	resp, err := a.coord.ListFiles(a.ctx, &pb.ListFilesRequest{})
+	list, err := a.entries()
 	if err != nil {
 		return err
 	}
-	if len(resp.Files) == 0 {
+	if len(list) == 0 {
 		info("Aucun fichier. Déposez-en un avec « client upload <fichier> ».")
 		return nil
 	}
 	t := newTable("ID", "NOM", "PROPRIÉTAIRE", "DROITS", "VERSION", "TAILLE*", "MODIFIÉ", "ACCÈS JUSQU'AU")
-	for _, f := range resp.Files {
+	for _, f := range list {
 		owner := "moi"
 		expiry := "-"
 		if f.Shared {
 			owner = f.Owner
 			expiry = humanExpiry(f.ExpiresAt)
 		}
-		t.row(shortID(f.FileId), a.openName(f.EncryptedName), owner, access.RightsString(f.Rights),
+		t.row(shortID(f.FileId), f.Name, owner, access.RightsString(f.Rights),
 			"v"+strconv.Itoa(int(f.Version)), humanSize(f.Size), humanDate(f.ModifiedAt), expiry)
 	}
 	t.flush()
@@ -55,10 +55,11 @@ func runVersions(cfg Config, ref string) error {
 	}
 	defer a.close()
 
-	f, name, err := a.resolve(ref)
+	f, err := a.resolve(ref)
 	if err != nil {
 		return err
 	}
+	name := f.Name
 	resp, err := a.coord.ListVersions(a.ctx, &pb.ListVersionsRequest{FileId: f.FileId})
 	if err != nil {
 		return err
@@ -86,19 +87,20 @@ func runRename(cfg Config, ref, newName string) error {
 	}
 	defer a.close()
 
-	f, name, err := a.resolve(ref)
+	f, err := a.resolve(ref)
 	if err != nil {
 		return err
 	}
+	name := f.Name
 	if f.Rights&access.Manage == 0 {
 		return fmt.Errorf("il faut le droit de gérer les accès (m) pour renommer « %s »", name)
 	}
-	entries, err := a.coord.ListAccess(a.ctx, &pb.ListAccessRequest{FileId: f.FileId})
+	entries, err := a.accessList(f)
 	if err != nil {
 		return err
 	}
-	req := &pb.RenameFileRequest{FileId: f.FileId}
-	for _, e := range entries.Entries {
+	req := &pb.RenameFileRequest{FileId: f.FileId, Grant: f.Grant}
+	for _, e := range entries {
 		sealed, err := crypto.SealNameFor(e.PublicKey, newName)
 		if err != nil {
 			return err
@@ -121,10 +123,11 @@ func runRemove(cfg Config, ref string) error {
 	}
 	defer a.close()
 
-	f, name, err := a.resolve(ref)
+	f, err := a.resolve(ref)
 	if err != nil {
 		return err
 	}
+	name := f.Name
 	if f.Rights&access.Delete == 0 {
 		return fmt.Errorf("il faut le droit de supprimer (d) pour supprimer « %s »", name)
 	}
@@ -136,7 +139,7 @@ func runRemove(cfg Config, ref string) error {
 	for _, n := range file.Nodes {
 		err := withNode(a.ctx, a.cfg, n, func(ctx context.Context, node pb.NodeClient) error {
 			_, err := node.DeleteFile(ctx, &pb.DeleteFileRequest{
-				FileId: f.FileId, Grant: file.Grant,
+				FileId: f.FileId, Grant: f.Grant,
 				Proof: proof(a.key, "safevault/delete/v1", n.X, f.FileId, 0),
 			})
 			return err
@@ -153,7 +156,7 @@ func runRemove(cfg Config, ref string) error {
 		return fmt.Errorf("suppression incomplète : %d nœuds gardent encore leur part (il en faut moins de %d) ; relancez la commande quand ils seront revenus",
 			remaining, file.T)
 	}
-	if _, err := a.coord.RemoveFile(a.ctx, &pb.RemoveFileRequest{FileId: f.FileId}); err != nil {
+	if _, err := a.coord.RemoveFile(a.ctx, &pb.RemoveFileRequest{FileId: f.FileId, Grant: f.Grant}); err != nil {
 		return err
 	}
 	success("« %s » supprimé avec ses %d versions (effacé sur %d nœuds sur %d).", bold(name), f.Version, erased, len(file.Nodes))

@@ -33,10 +33,11 @@ func runDownload(cfg Config, ref, output string, version uint32, force bool) err
 	}
 	defer a.close()
 
-	f, name, err := a.resolve(ref)
+	f, err := a.resolve(ref)
 	if err != nil {
 		return err
 	}
+	name := f.Name
 	if output == "" {
 		output = filepath.Base(name)
 	}
@@ -52,7 +53,7 @@ func runDownload(cfg Config, ref, output string, version uint32, force bool) err
 		if err != nil {
 			return err
 		}
-		secret, err = collectSecret(a.ctx, cfg, a.key, fileID, file)
+		secret, err = collectSecret(a.ctx, cfg, a.key, fileID, file, f.Grant)
 		if err == nil {
 			break
 		}
@@ -78,7 +79,7 @@ func runDownload(cfg Config, ref, output string, version uint32, force bool) err
 		return err
 	}
 
-	blocks, err := fetchBlocks(a.ctx, cfg, a.key, fileID, file)
+	blocks, err := fetchBlocks(a.ctx, cfg, a.key, fileID, file, f.Grant)
 	if err != nil {
 		return err
 	}
@@ -122,7 +123,7 @@ func writeDecrypted(fileCipher *crypto.FileCipher, blocks [][]byte, output strin
 
 // collectSecret demande leur part aux nœuds jusqu'à en avoir t de la même époque, puis reconstruit le secret.
 func collectSecret(ctx context.Context, cfg Config, key ed25519.PrivateKey, fileID string,
-	file *pb.GetFileResponse) (*edwards25519.Scalar, error) {
+	file *pb.GetFileResponse, grant *pb.Grant) (*edwards25519.Scalar, error) {
 
 	var shares []shamir.Share
 	defer func() {
@@ -135,7 +136,7 @@ func collectSecret(ctx context.Context, cfg Config, key ed25519.PrivateKey, file
 		if len(shares) == int(file.T) {
 			break
 		}
-		share, err := getShare(ctx, cfg, key, fileID, file.Epoch, file.Version, info, file.Grant)
+		share, err := getShare(ctx, cfg, key, fileID, file.Epoch, file.Version, info, grant)
 		if status.Code(err) == codes.FailedPrecondition {
 			return nil, errEpochChanged
 		}
@@ -193,10 +194,10 @@ func getShare(ctx context.Context, cfg Config, key ed25519.PrivateKey, fileID st
 
 // fetchBlocks récupère tous les blocs chiffrés auprès du premier nœud qui répond correctement.
 func fetchBlocks(ctx context.Context, cfg Config, key ed25519.PrivateKey, fileID string,
-	file *pb.GetFileResponse) ([][]byte, error) {
+	file *pb.GetFileResponse, grant *pb.Grant) ([][]byte, error) {
 
 	for _, info := range file.Nodes {
-		blocks, err := getBlocks(ctx, cfg, key, fileID, info, file)
+		blocks, err := getBlocks(ctx, cfg, key, fileID, info, file, grant)
 		if err == nil {
 			return blocks, nil
 		}
@@ -207,9 +208,9 @@ func fetchBlocks(ctx context.Context, cfg Config, key ed25519.PrivateKey, fileID
 
 // getBlocks récupère tous les blocs d'un nœud et vérifie chacun avec son empreinte du manifeste.
 func getBlocks(ctx context.Context, cfg Config, key ed25519.PrivateKey, fileID string,
-	info *pb.NodeInfo, file *pb.GetFileResponse) ([][]byte, error) {
+	info *pb.NodeInfo, file *pb.GetFileResponse, grant *pb.Grant) ([][]byte, error) {
 
-	manifest, grant := file.Manifest, file.Grant
+	manifest := file.Manifest
 
 	node, conn, err := connectNode(cfg, info.Address)
 	if err != nil {

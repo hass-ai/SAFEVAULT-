@@ -74,24 +74,21 @@ func runUpdate(cfg Config, ref, path string) error {
 	}
 	defer a.close()
 
-	f, name, err := a.resolve(ref)
+	f, err := a.resolve(ref)
 	if err != nil {
 		return err
 	}
+	name := f.Name
 	if f.Rights&access.Write == 0 {
 		return fmt.Errorf("vous n'avez pas le droit de modifier « %s » (droits : %s)", name, access.RightsString(f.Rights))
 	}
-	current, err := a.coord.GetFile(a.ctx, &pb.GetFileRequest{FileId: f.FileId})
-	if err != nil {
-		return err
-	}
 	padded := crypto.Pad(data)
-	v, err := a.coord.CreateVersion(a.ctx, &pb.CreateVersionRequest{FileId: f.FileId, Size: uint64(len(padded))})
+	v, err := a.coord.CreateVersion(a.ctx, &pb.CreateVersionRequest{FileId: f.FileId, Size: uint64(len(padded)), Grant: f.Grant})
 	if err != nil {
 		return fmt.Errorf("nouvelle version refusée : %w", err)
 	}
 	target := uploadTarget{fileID: f.FileId, version: v.Version, epoch: v.Epoch, t: v.T, n: v.N, nodes: v.Nodes}
-	if err := a.pushVersion(target, padded, current.Grant); err != nil {
+	if err := a.pushVersion(target, padded, f.Grant); err != nil {
 		return err
 	}
 	success("%s : version %d déposée (%s)", bold(name), v.Version, humanSize(uint64(len(data))))
