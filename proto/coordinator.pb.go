@@ -578,6 +578,7 @@ type CreateVersionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	FileId        string                 `protobuf:"bytes,1,opt,name=file_id,json=fileId,proto3" json:"file_id,omitempty"`
 	Size          uint64                 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	Grant         *Grant                 `protobuf:"bytes,3,opt,name=grant,proto3" json:"grant,omitempty"` // autorisation de l'appelant (droit w), s'il n'est pas propriétaire
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -624,6 +625,13 @@ func (x *CreateVersionRequest) GetSize() uint64 {
 		return x.Size
 	}
 	return 0
+}
+
+func (x *CreateVersionRequest) GetGrant() *Grant {
+	if x != nil {
+		return x.Grant
+	}
+	return nil
 }
 
 type CreateVersionResponse struct {
@@ -841,10 +849,11 @@ type FileInfo struct {
 	Size          uint64                 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`                                       // taille arrondie de la version actuelle
 	Owner         string                 `protobuf:"bytes,4,opt,name=owner,proto3" json:"owner,omitempty"`                                      // nom d'utilisateur du propriétaire
 	Shared        bool                   `protobuf:"varint,5,opt,name=shared,proto3" json:"shared,omitempty"`                                   // vrai si le fichier est partagé AVEC l'utilisateur
-	Rights        uint32                 `protobuf:"varint,6,opt,name=rights,proto3" json:"rights,omitempty"`                                   // droits de l'utilisateur (r = 1, w = 2, s = 4, d = 8, m = 16)
 	Version       uint32                 `protobuf:"varint,7,opt,name=version,proto3" json:"version,omitempty"`                                 // version actuelle
 	ModifiedAt    int64                  `protobuf:"varint,8,opt,name=modified_at,json=modifiedAt,proto3" json:"modified_at,omitempty"`         // date de la version actuelle (secondes Unix)
-	ExpiresAt     int64                  `protobuf:"varint,9,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`            // fin de l'accès partagé (0 = sans limite)
+	// Autorisation de l'utilisateur, chiffrée (enveloppe, voir internal/crypto) : droits et
+	// expiration ne sont lisibles que par lui, celui qui l'a donnée et le propriétaire.
+	SealedGrant   []byte `protobuf:"bytes,10,opt,name=sealed_grant,json=sealedGrant,proto3" json:"sealed_grant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -914,13 +923,6 @@ func (x *FileInfo) GetShared() bool {
 	return false
 }
 
-func (x *FileInfo) GetRights() uint32 {
-	if x != nil {
-		return x.Rights
-	}
-	return 0
-}
-
 func (x *FileInfo) GetVersion() uint32 {
 	if x != nil {
 		return x.Version
@@ -935,11 +937,11 @@ func (x *FileInfo) GetModifiedAt() int64 {
 	return 0
 }
 
-func (x *FileInfo) GetExpiresAt() int64 {
+func (x *FileInfo) GetSealedGrant() []byte {
 	if x != nil {
-		return x.ExpiresAt
+		return x.SealedGrant
 	}
-	return 0
+	return nil
 }
 
 type ListFilesResponse struct {
@@ -1044,10 +1046,9 @@ type GetFileResponse struct {
 	T              uint32                 `protobuf:"varint,2,opt,name=t,proto3" json:"t,omitempty"`
 	Manifest       *Manifest              `protobuf:"bytes,3,opt,name=manifest,proto3" json:"manifest,omitempty"`
 	Nodes          []*NodeInfo            `protobuf:"bytes,4,rep,name=nodes,proto3" json:"nodes,omitempty"`
-	Grant          *Grant                 `protobuf:"bytes,5,opt,name=grant,proto3" json:"grant,omitempty"`      // autorisation de l'utilisateur, à présenter aux nœuds (absente pour le propriétaire)
 	Version        uint32                 `protobuf:"varint,6,opt,name=version,proto3" json:"version,omitempty"` // version renvoyée
-	Rights         uint32                 `protobuf:"varint,7,opt,name=rights,proto3" json:"rights,omitempty"`   // droits de l'utilisateur
 	CurrentVersion uint32                 `protobuf:"varint,8,opt,name=current_version,json=currentVersion,proto3" json:"current_version,omitempty"`
+	SealedGrant    []byte                 `protobuf:"bytes,9,opt,name=sealed_grant,json=sealedGrant,proto3" json:"sealed_grant,omitempty"` // autorisation chiffrée de l'utilisateur (vide pour le propriétaire)
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -1110,23 +1111,9 @@ func (x *GetFileResponse) GetNodes() []*NodeInfo {
 	return nil
 }
 
-func (x *GetFileResponse) GetGrant() *Grant {
-	if x != nil {
-		return x.Grant
-	}
-	return nil
-}
-
 func (x *GetFileResponse) GetVersion() uint32 {
 	if x != nil {
 		return x.Version
-	}
-	return 0
-}
-
-func (x *GetFileResponse) GetRights() uint32 {
-	if x != nil {
-		return x.Rights
 	}
 	return 0
 }
@@ -1136,6 +1123,13 @@ func (x *GetFileResponse) GetCurrentVersion() uint32 {
 		return x.CurrentVersion
 	}
 	return 0
+}
+
+func (x *GetFileResponse) GetSealedGrant() []byte {
+	if x != nil {
+		return x.SealedGrant
+	}
+	return nil
 }
 
 type VersionInfo struct {
@@ -1353,6 +1347,7 @@ type RenameFileRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	FileId        string                 `protobuf:"bytes,1,opt,name=file_id,json=fileId,proto3" json:"file_id,omitempty"`
 	Names         []*UserName            `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
+	Grant         *Grant                 `protobuf:"bytes,3,opt,name=grant,proto3" json:"grant,omitempty"` // autorisation de l'appelant (droit m), s'il n'est pas propriétaire
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1401,6 +1396,13 @@ func (x *RenameFileRequest) GetNames() []*UserName {
 	return nil
 }
 
+func (x *RenameFileRequest) GetGrant() *Grant {
+	if x != nil {
+		return x.Grant
+	}
+	return nil
+}
+
 type RenameFileResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1442,6 +1444,7 @@ func (*RenameFileResponse) Descriptor() ([]byte, []int) {
 type RemoveFileRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	FileId        string                 `protobuf:"bytes,1,opt,name=file_id,json=fileId,proto3" json:"file_id,omitempty"`
+	Grant         *Grant                 `protobuf:"bytes,2,opt,name=grant,proto3" json:"grant,omitempty"` // autorisation de l'appelant (droit d), s'il n'est pas propriétaire
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1481,6 +1484,13 @@ func (x *RemoveFileRequest) GetFileId() string {
 		return x.FileId
 	}
 	return ""
+}
+
+func (x *RemoveFileRequest) GetGrant() *Grant {
+	if x != nil {
+		return x.Grant
+	}
+	return nil
 }
 
 type RemoveFileResponse struct {
@@ -1704,11 +1714,14 @@ func (x *GetUserKeyResponse) GetPublicKey() []byte {
 	return nil
 }
 
+// Enregistre un partage. Le coordinateur range l'autorisation chiffrée sans pouvoir la
+// lire : ce sont les nœuds qui la vérifieront quand le destinataire la présentera.
 type ShareFileRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Grantee       string                 `protobuf:"bytes,1,opt,name=grantee,proto3" json:"grantee,omitempty"`                                  // nom d'utilisateur du destinataire
-	Grant         *Grant                 `protobuf:"bytes,2,opt,name=grant,proto3" json:"grant,omitempty"`                                      // signée par l'appelant (propriétaire, ou droit s ou m)
 	EncryptedName []byte                 `protobuf:"bytes,3,opt,name=encrypted_name,json=encryptedName,proto3" json:"encrypted_name,omitempty"` // nom du fichier chiffré pour le destinataire
+	FileId        string                 `protobuf:"bytes,4,opt,name=file_id,json=fileId,proto3" json:"file_id,omitempty"`
+	SealedGrant   []byte                 `protobuf:"bytes,5,opt,name=sealed_grant,json=sealedGrant,proto3" json:"sealed_grant,omitempty"` // autorisation chiffrée pour le destinataire, l'émetteur et le propriétaire
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1750,16 +1763,23 @@ func (x *ShareFileRequest) GetGrantee() string {
 	return ""
 }
 
-func (x *ShareFileRequest) GetGrant() *Grant {
+func (x *ShareFileRequest) GetEncryptedName() []byte {
 	if x != nil {
-		return x.Grant
+		return x.EncryptedName
 	}
 	return nil
 }
 
-func (x *ShareFileRequest) GetEncryptedName() []byte {
+func (x *ShareFileRequest) GetFileId() string {
 	if x != nil {
-		return x.EncryptedName
+		return x.FileId
+	}
+	return ""
+}
+
+func (x *ShareFileRequest) GetSealedGrant() []byte {
+	if x != nil {
+		return x.SealedGrant
 	}
 	return nil
 }
@@ -1900,11 +1920,10 @@ type AccessEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Username      string                 `protobuf:"bytes,1,opt,name=username,proto3" json:"username,omitempty"`
 	PublicKey     []byte                 `protobuf:"bytes,2,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
-	Rights        uint32                 `protobuf:"varint,3,opt,name=rights,proto3" json:"rights,omitempty"`
-	ExpiresAt     int64                  `protobuf:"varint,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"` // 0 = sans limite
-	GrantedBy     string                 `protobuf:"bytes,5,opt,name=granted_by,json=grantedBy,proto3" json:"granted_by,omitempty"`  // utilisateur qui a signé l'autorisation
-	GrantedAt     int64                  `protobuf:"varint,6,opt,name=granted_at,json=grantedAt,proto3" json:"granted_at,omitempty"`
+	GrantedBy     string                 `protobuf:"bytes,5,opt,name=granted_by,json=grantedBy,proto3" json:"granted_by,omitempty"`  // utilisateur qui a donné l'accès
+	GrantedAt     int64                  `protobuf:"varint,6,opt,name=granted_at,json=grantedAt,proto3" json:"granted_at,omitempty"` // date d'enregistrement du partage
 	Owner         bool                   `protobuf:"varint,7,opt,name=owner,proto3" json:"owner,omitempty"`
+	SealedGrant   []byte                 `protobuf:"bytes,8,opt,name=sealed_grant,json=sealedGrant,proto3" json:"sealed_grant,omitempty"` // autorisation chiffrée : droits et expiration lisibles par ses destinataires
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1953,20 +1972,6 @@ func (x *AccessEntry) GetPublicKey() []byte {
 	return nil
 }
 
-func (x *AccessEntry) GetRights() uint32 {
-	if x != nil {
-		return x.Rights
-	}
-	return 0
-}
-
-func (x *AccessEntry) GetExpiresAt() int64 {
-	if x != nil {
-		return x.ExpiresAt
-	}
-	return 0
-}
-
 func (x *AccessEntry) GetGrantedBy() string {
 	if x != nil {
 		return x.GrantedBy
@@ -1988,9 +1993,17 @@ func (x *AccessEntry) GetOwner() bool {
 	return false
 }
 
+func (x *AccessEntry) GetSealedGrant() []byte {
+	if x != nil {
+		return x.SealedGrant
+	}
+	return nil
+}
+
 type ListAccessRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	FileId        string                 `protobuf:"bytes,1,opt,name=file_id,json=fileId,proto3" json:"file_id,omitempty"`
+	Grant         *Grant                 `protobuf:"bytes,2,opt,name=grant,proto3" json:"grant,omitempty"` // autorisation de l'appelant (droit s ou m), s'il n'est pas propriétaire
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2030,6 +2043,13 @@ func (x *ListAccessRequest) GetFileId() string {
 		return x.FileId
 	}
 	return ""
+}
+
+func (x *ListAccessRequest) GetGrant() *Grant {
+	if x != nil {
+		return x.Grant
+	}
+	return nil
 }
 
 type ListAccessResponse struct {
@@ -2076,446 +2096,6 @@ func (x *ListAccessResponse) GetEntries() []*AccessEntry {
 	return nil
 }
 
-type GroupMember struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Username      string                 `protobuf:"bytes,1,opt,name=username,proto3" json:"username,omitempty"`
-	PublicKey     []byte                 `protobuf:"bytes,2,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GroupMember) Reset() {
-	*x = GroupMember{}
-	mi := &file_coordinator_proto_msgTypes[38]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GroupMember) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GroupMember) ProtoMessage() {}
-
-func (x *GroupMember) ProtoReflect() protoreflect.Message {
-	mi := &file_coordinator_proto_msgTypes[38]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GroupMember.ProtoReflect.Descriptor instead.
-func (*GroupMember) Descriptor() ([]byte, []int) {
-	return file_coordinator_proto_rawDescGZIP(), []int{38}
-}
-
-func (x *GroupMember) GetUsername() string {
-	if x != nil {
-		return x.Username
-	}
-	return ""
-}
-
-func (x *GroupMember) GetPublicKey() []byte {
-	if x != nil {
-		return x.PublicKey
-	}
-	return nil
-}
-
-type GroupInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Owner         string                 `protobuf:"bytes,2,opt,name=owner,proto3" json:"owner,omitempty"`
-	Members       []*GroupMember         `protobuf:"bytes,3,rep,name=members,proto3" json:"members,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GroupInfo) Reset() {
-	*x = GroupInfo{}
-	mi := &file_coordinator_proto_msgTypes[39]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GroupInfo) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GroupInfo) ProtoMessage() {}
-
-func (x *GroupInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_coordinator_proto_msgTypes[39]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GroupInfo.ProtoReflect.Descriptor instead.
-func (*GroupInfo) Descriptor() ([]byte, []int) {
-	return file_coordinator_proto_rawDescGZIP(), []int{39}
-}
-
-func (x *GroupInfo) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *GroupInfo) GetOwner() string {
-	if x != nil {
-		return x.Owner
-	}
-	return ""
-}
-
-func (x *GroupInfo) GetMembers() []*GroupMember {
-	if x != nil {
-		return x.Members
-	}
-	return nil
-}
-
-type CreateGroupRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *CreateGroupRequest) Reset() {
-	*x = CreateGroupRequest{}
-	mi := &file_coordinator_proto_msgTypes[40]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CreateGroupRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CreateGroupRequest) ProtoMessage() {}
-
-func (x *CreateGroupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_coordinator_proto_msgTypes[40]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CreateGroupRequest.ProtoReflect.Descriptor instead.
-func (*CreateGroupRequest) Descriptor() ([]byte, []int) {
-	return file_coordinator_proto_rawDescGZIP(), []int{40}
-}
-
-func (x *CreateGroupRequest) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-type CreateGroupResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *CreateGroupResponse) Reset() {
-	*x = CreateGroupResponse{}
-	mi := &file_coordinator_proto_msgTypes[41]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CreateGroupResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CreateGroupResponse) ProtoMessage() {}
-
-func (x *CreateGroupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_coordinator_proto_msgTypes[41]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CreateGroupResponse.ProtoReflect.Descriptor instead.
-func (*CreateGroupResponse) Descriptor() ([]byte, []int) {
-	return file_coordinator_proto_rawDescGZIP(), []int{41}
-}
-
-type DeleteGroupRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeleteGroupRequest) Reset() {
-	*x = DeleteGroupRequest{}
-	mi := &file_coordinator_proto_msgTypes[42]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeleteGroupRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeleteGroupRequest) ProtoMessage() {}
-
-func (x *DeleteGroupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_coordinator_proto_msgTypes[42]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeleteGroupRequest.ProtoReflect.Descriptor instead.
-func (*DeleteGroupRequest) Descriptor() ([]byte, []int) {
-	return file_coordinator_proto_rawDescGZIP(), []int{42}
-}
-
-func (x *DeleteGroupRequest) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-type DeleteGroupResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeleteGroupResponse) Reset() {
-	*x = DeleteGroupResponse{}
-	mi := &file_coordinator_proto_msgTypes[43]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeleteGroupResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeleteGroupResponse) ProtoMessage() {}
-
-func (x *DeleteGroupResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_coordinator_proto_msgTypes[43]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeleteGroupResponse.ProtoReflect.Descriptor instead.
-func (*DeleteGroupResponse) Descriptor() ([]byte, []int) {
-	return file_coordinator_proto_rawDescGZIP(), []int{43}
-}
-
-type GroupMemberRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Group         string                 `protobuf:"bytes,1,opt,name=group,proto3" json:"group,omitempty"`
-	Username      string                 `protobuf:"bytes,2,opt,name=username,proto3" json:"username,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GroupMemberRequest) Reset() {
-	*x = GroupMemberRequest{}
-	mi := &file_coordinator_proto_msgTypes[44]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GroupMemberRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GroupMemberRequest) ProtoMessage() {}
-
-func (x *GroupMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_coordinator_proto_msgTypes[44]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GroupMemberRequest.ProtoReflect.Descriptor instead.
-func (*GroupMemberRequest) Descriptor() ([]byte, []int) {
-	return file_coordinator_proto_rawDescGZIP(), []int{44}
-}
-
-func (x *GroupMemberRequest) GetGroup() string {
-	if x != nil {
-		return x.Group
-	}
-	return ""
-}
-
-func (x *GroupMemberRequest) GetUsername() string {
-	if x != nil {
-		return x.Username
-	}
-	return ""
-}
-
-type GroupMemberResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GroupMemberResponse) Reset() {
-	*x = GroupMemberResponse{}
-	mi := &file_coordinator_proto_msgTypes[45]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GroupMemberResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GroupMemberResponse) ProtoMessage() {}
-
-func (x *GroupMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_coordinator_proto_msgTypes[45]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GroupMemberResponse.ProtoReflect.Descriptor instead.
-func (*GroupMemberResponse) Descriptor() ([]byte, []int) {
-	return file_coordinator_proto_rawDescGZIP(), []int{45}
-}
-
-type ListGroupsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListGroupsRequest) Reset() {
-	*x = ListGroupsRequest{}
-	mi := &file_coordinator_proto_msgTypes[46]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListGroupsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListGroupsRequest) ProtoMessage() {}
-
-func (x *ListGroupsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_coordinator_proto_msgTypes[46]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListGroupsRequest.ProtoReflect.Descriptor instead.
-func (*ListGroupsRequest) Descriptor() ([]byte, []int) {
-	return file_coordinator_proto_rawDescGZIP(), []int{46}
-}
-
-type ListGroupsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Groups        []*GroupInfo           `protobuf:"bytes,1,rep,name=groups,proto3" json:"groups,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListGroupsResponse) Reset() {
-	*x = ListGroupsResponse{}
-	mi := &file_coordinator_proto_msgTypes[47]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListGroupsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListGroupsResponse) ProtoMessage() {}
-
-func (x *ListGroupsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_coordinator_proto_msgTypes[47]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListGroupsResponse.ProtoReflect.Descriptor instead.
-func (*ListGroupsResponse) Descriptor() ([]byte, []int) {
-	return file_coordinator_proto_rawDescGZIP(), []int{47}
-}
-
-func (x *ListGroupsResponse) GetGroups() []*GroupInfo {
-	if x != nil {
-		return x.Groups
-	}
-	return nil
-}
-
 var File_coordinator_proto protoreflect.FileDescriptor
 
 const file_coordinator_proto_rawDesc = "" +
@@ -2556,10 +2136,11 @@ const file_coordinator_proto_rawDesc = "" +
 	"\x05nodes\x18\x03 \x03(\v2\x13.safevault.NodeInfoR\x05nodes\x12\f\n" +
 	"\x01t\x18\x04 \x01(\rR\x01t\x12\f\n" +
 	"\x01n\x18\x05 \x01(\rR\x01n\x12\x18\n" +
-	"\aversion\x18\x06 \x01(\rR\aversion\"C\n" +
+	"\aversion\x18\x06 \x01(\rR\aversion\"k\n" +
 	"\x14CreateVersionRequest\x12\x17\n" +
 	"\afile_id\x18\x01 \x01(\tR\x06fileId\x12\x12\n" +
-	"\x04size\x18\x02 \x01(\x04R\x04size\"\x8e\x01\n" +
+	"\x04size\x18\x02 \x01(\x04R\x04size\x12&\n" +
+	"\x05grant\x18\x03 \x01(\v2\x10.safevault.GrantR\x05grant\"\x8e\x01\n" +
 	"\x15CreateVersionResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x12)\n" +
@@ -2571,33 +2152,32 @@ const file_coordinator_proto_rawDesc = "" +
 	"\bmanifest\x18\x02 \x01(\v2\x13.safevault.ManifestR\bmanifest\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\rR\aversion\"\x17\n" +
 	"\x15ConfirmUploadResponse\"\x12\n" +
-	"\x10ListFilesRequest\"\xfe\x01\n" +
+	"\x10ListFilesRequest\"\xf6\x01\n" +
 	"\bFileInfo\x12\x17\n" +
 	"\afile_id\x18\x01 \x01(\tR\x06fileId\x12%\n" +
 	"\x0eencrypted_name\x18\x02 \x01(\fR\rencryptedName\x12\x12\n" +
 	"\x04size\x18\x03 \x01(\x04R\x04size\x12\x14\n" +
 	"\x05owner\x18\x04 \x01(\tR\x05owner\x12\x16\n" +
-	"\x06shared\x18\x05 \x01(\bR\x06shared\x12\x16\n" +
-	"\x06rights\x18\x06 \x01(\rR\x06rights\x12\x18\n" +
+	"\x06shared\x18\x05 \x01(\bR\x06shared\x12\x18\n" +
 	"\aversion\x18\a \x01(\rR\aversion\x12\x1f\n" +
 	"\vmodified_at\x18\b \x01(\x03R\n" +
-	"modifiedAt\x12\x1d\n" +
-	"\n" +
-	"expires_at\x18\t \x01(\x03R\texpiresAt\">\n" +
+	"modifiedAt\x12!\n" +
+	"\fsealed_grant\x18\n" +
+	" \x01(\fR\vsealedGrantJ\x04\b\x06\x10\aJ\x04\b\t\x10\n" +
+	"\">\n" +
 	"\x11ListFilesResponse\x12)\n" +
 	"\x05files\x18\x01 \x03(\v2\x13.safevault.FileInfoR\x05files\"C\n" +
 	"\x0eGetFileRequest\x12\x17\n" +
 	"\afile_id\x18\x01 \x01(\tR\x06fileId\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\rR\aversion\"\x94\x02\n" +
+	"\aversion\x18\x02 \x01(\rR\aversion\"\x83\x02\n" +
 	"\x0fGetFileResponse\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\x04R\x05epoch\x12\f\n" +
 	"\x01t\x18\x02 \x01(\rR\x01t\x12/\n" +
 	"\bmanifest\x18\x03 \x01(\v2\x13.safevault.ManifestR\bmanifest\x12)\n" +
-	"\x05nodes\x18\x04 \x03(\v2\x13.safevault.NodeInfoR\x05nodes\x12&\n" +
-	"\x05grant\x18\x05 \x01(\v2\x10.safevault.GrantR\x05grant\x12\x18\n" +
-	"\aversion\x18\x06 \x01(\rR\aversion\x12\x16\n" +
-	"\x06rights\x18\a \x01(\rR\x06rights\x12'\n" +
-	"\x0fcurrent_version\x18\b \x01(\rR\x0ecurrentVersion\"r\n" +
+	"\x05nodes\x18\x04 \x03(\v2\x13.safevault.NodeInfoR\x05nodes\x12\x18\n" +
+	"\aversion\x18\x06 \x01(\rR\aversion\x12'\n" +
+	"\x0fcurrent_version\x18\b \x01(\rR\x0ecurrentVersion\x12!\n" +
+	"\fsealed_grant\x18\t \x01(\fR\vsealedGrantJ\x04\b\x05\x10\x06J\x04\b\a\x10\b\"r\n" +
 	"\vVersionInfo\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\rR\aversion\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x04R\x04size\x12\x16\n" +
@@ -2610,13 +2190,15 @@ const file_coordinator_proto_rawDesc = "" +
 	"\bversions\x18\x01 \x03(\v2\x16.safevault.VersionInfoR\bversions\"M\n" +
 	"\bUserName\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12%\n" +
-	"\x0eencrypted_name\x18\x02 \x01(\fR\rencryptedName\"W\n" +
+	"\x0eencrypted_name\x18\x02 \x01(\fR\rencryptedName\"\x7f\n" +
 	"\x11RenameFileRequest\x12\x17\n" +
 	"\afile_id\x18\x01 \x01(\tR\x06fileId\x12)\n" +
-	"\x05names\x18\x02 \x03(\v2\x13.safevault.UserNameR\x05names\"\x14\n" +
-	"\x12RenameFileResponse\",\n" +
+	"\x05names\x18\x02 \x03(\v2\x13.safevault.UserNameR\x05names\x12&\n" +
+	"\x05grant\x18\x03 \x01(\v2\x10.safevault.GrantR\x05grant\"\x14\n" +
+	"\x12RenameFileResponse\"T\n" +
 	"\x11RemoveFileRequest\x12\x17\n" +
-	"\afile_id\x18\x01 \x01(\tR\x06fileId\"\x14\n" +
+	"\afile_id\x18\x01 \x01(\tR\x06fileId\x12&\n" +
+	"\x05grant\x18\x02 \x01(\v2\x10.safevault.GrantR\x05grant\"\x14\n" +
 	"\x12RemoveFileResponse\"\x8a\x01\n" +
 	"\x13TransferFileRequest\x12\x1b\n" +
 	"\tnew_owner\x18\x01 \x01(\tR\bnewOwner\x12/\n" +
@@ -2627,11 +2209,12 @@ const file_coordinator_proto_rawDesc = "" +
 	"\busername\x18\x01 \x01(\tR\busername\"3\n" +
 	"\x12GetUserKeyResponse\x12\x1d\n" +
 	"\n" +
-	"public_key\x18\x01 \x01(\fR\tpublicKey\"{\n" +
+	"public_key\x18\x01 \x01(\fR\tpublicKey\"\x95\x01\n" +
 	"\x10ShareFileRequest\x12\x18\n" +
-	"\agrantee\x18\x01 \x01(\tR\agrantee\x12&\n" +
-	"\x05grant\x18\x02 \x01(\v2\x10.safevault.GrantR\x05grant\x12%\n" +
-	"\x0eencrypted_name\x18\x03 \x01(\fR\rencryptedName\"\x13\n" +
+	"\agrantee\x18\x01 \x01(\tR\agrantee\x12%\n" +
+	"\x0eencrypted_name\x18\x03 \x01(\fR\rencryptedName\x12\x17\n" +
+	"\afile_id\x18\x04 \x01(\tR\x06fileId\x12!\n" +
+	"\fsealed_grant\x18\x05 \x01(\fR\vsealedGrantJ\x04\b\x02\x10\x03\"\x13\n" +
 	"\x11ShareFileResponse\"~\n" +
 	"\x12RevokeShareRequest\x12\x17\n" +
 	"\afile_id\x18\x01 \x01(\tR\x06fileId\x12\x18\n" +
@@ -2639,44 +2222,22 @@ const file_coordinator_proto_rawDesc = "" +
 	"\n" +
 	"revocation\x18\x03 \x01(\v2\x15.safevault.RevocationR\n" +
 	"revocation\"\x15\n" +
-	"\x13RevokeShareResponse\"\xd3\x01\n" +
+	"\x13RevokeShareResponse\"\xcb\x01\n" +
 	"\vAccessEntry\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12\x1d\n" +
 	"\n" +
-	"public_key\x18\x02 \x01(\fR\tpublicKey\x12\x16\n" +
-	"\x06rights\x18\x03 \x01(\rR\x06rights\x12\x1d\n" +
-	"\n" +
-	"expires_at\x18\x04 \x01(\x03R\texpiresAt\x12\x1d\n" +
+	"public_key\x18\x02 \x01(\fR\tpublicKey\x12\x1d\n" +
 	"\n" +
 	"granted_by\x18\x05 \x01(\tR\tgrantedBy\x12\x1d\n" +
 	"\n" +
 	"granted_at\x18\x06 \x01(\x03R\tgrantedAt\x12\x14\n" +
-	"\x05owner\x18\a \x01(\bR\x05owner\",\n" +
+	"\x05owner\x18\a \x01(\bR\x05owner\x12!\n" +
+	"\fsealed_grant\x18\b \x01(\fR\vsealedGrantJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05\"T\n" +
 	"\x11ListAccessRequest\x12\x17\n" +
-	"\afile_id\x18\x01 \x01(\tR\x06fileId\"F\n" +
+	"\afile_id\x18\x01 \x01(\tR\x06fileId\x12&\n" +
+	"\x05grant\x18\x02 \x01(\v2\x10.safevault.GrantR\x05grant\"F\n" +
 	"\x12ListAccessResponse\x120\n" +
-	"\aentries\x18\x01 \x03(\v2\x16.safevault.AccessEntryR\aentries\"H\n" +
-	"\vGroupMember\x12\x1a\n" +
-	"\busername\x18\x01 \x01(\tR\busername\x12\x1d\n" +
-	"\n" +
-	"public_key\x18\x02 \x01(\fR\tpublicKey\"g\n" +
-	"\tGroupInfo\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05owner\x18\x02 \x01(\tR\x05owner\x120\n" +
-	"\amembers\x18\x03 \x03(\v2\x16.safevault.GroupMemberR\amembers\"(\n" +
-	"\x12CreateGroupRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"\x15\n" +
-	"\x13CreateGroupResponse\"(\n" +
-	"\x12DeleteGroupRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"\x15\n" +
-	"\x13DeleteGroupResponse\"F\n" +
-	"\x12GroupMemberRequest\x12\x14\n" +
-	"\x05group\x18\x01 \x01(\tR\x05group\x12\x1a\n" +
-	"\busername\x18\x02 \x01(\tR\busername\"\x15\n" +
-	"\x13GroupMemberResponse\"\x13\n" +
-	"\x11ListGroupsRequest\"B\n" +
-	"\x12ListGroupsResponse\x12,\n" +
-	"\x06groups\x18\x01 \x03(\v2\x14.safevault.GroupInfoR\x06groups2\xcc\f\n" +
+	"\aentries\x18\x01 \x03(\v2\x16.safevault.AccessEntryR\aentries2\xc0\t\n" +
 	"\vCoordinator\x12C\n" +
 	"\bRegister\x12\x1a.safevault.RegisterRequest\x1a\x1b.safevault.RegisterResponse\x12O\n" +
 	"\fGetChallenge\x12\x1e.safevault.GetChallengeRequest\x1a\x1f.safevault.GetChallengeResponse\x12:\n" +
@@ -2698,13 +2259,7 @@ const file_coordinator_proto_rawDesc = "" +
 	"\tShareFile\x12\x1b.safevault.ShareFileRequest\x1a\x1c.safevault.ShareFileResponse\x12L\n" +
 	"\vRevokeShare\x12\x1d.safevault.RevokeShareRequest\x1a\x1e.safevault.RevokeShareResponse\x12I\n" +
 	"\n" +
-	"ListAccess\x12\x1c.safevault.ListAccessRequest\x1a\x1d.safevault.ListAccessResponse\x12L\n" +
-	"\vCreateGroup\x12\x1d.safevault.CreateGroupRequest\x1a\x1e.safevault.CreateGroupResponse\x12L\n" +
-	"\vDeleteGroup\x12\x1d.safevault.DeleteGroupRequest\x1a\x1e.safevault.DeleteGroupResponse\x12O\n" +
-	"\x0eAddGroupMember\x12\x1d.safevault.GroupMemberRequest\x1a\x1e.safevault.GroupMemberResponse\x12R\n" +
-	"\x11RemoveGroupMember\x12\x1d.safevault.GroupMemberRequest\x1a\x1e.safevault.GroupMemberResponse\x12I\n" +
-	"\n" +
-	"ListGroups\x12\x1c.safevault.ListGroupsRequest\x1a\x1d.safevault.ListGroupsResponseB\x14Z\x12safevault/proto;pbb\x06proto3"
+	"ListAccess\x12\x1c.safevault.ListAccessRequest\x1a\x1d.safevault.ListAccessResponseB\x14Z\x12safevault/proto;pbb\x06proto3"
 
 var (
 	file_coordinator_proto_rawDescOnce sync.Once
@@ -2718,7 +2273,7 @@ func file_coordinator_proto_rawDescGZIP() []byte {
 	return file_coordinator_proto_rawDescData
 }
 
-var file_coordinator_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
+var file_coordinator_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_coordinator_proto_goTypes = []any{
 	(*RegisterRequest)(nil),       // 0: safevault.RegisterRequest
 	(*RegisterResponse)(nil),      // 1: safevault.RegisterResponse
@@ -2758,36 +2313,26 @@ var file_coordinator_proto_goTypes = []any{
 	(*AccessEntry)(nil),           // 35: safevault.AccessEntry
 	(*ListAccessRequest)(nil),     // 36: safevault.ListAccessRequest
 	(*ListAccessResponse)(nil),    // 37: safevault.ListAccessResponse
-	(*GroupMember)(nil),           // 38: safevault.GroupMember
-	(*GroupInfo)(nil),             // 39: safevault.GroupInfo
-	(*CreateGroupRequest)(nil),    // 40: safevault.CreateGroupRequest
-	(*CreateGroupResponse)(nil),   // 41: safevault.CreateGroupResponse
-	(*DeleteGroupRequest)(nil),    // 42: safevault.DeleteGroupRequest
-	(*DeleteGroupResponse)(nil),   // 43: safevault.DeleteGroupResponse
-	(*GroupMemberRequest)(nil),    // 44: safevault.GroupMemberRequest
-	(*GroupMemberResponse)(nil),   // 45: safevault.GroupMemberResponse
-	(*ListGroupsRequest)(nil),     // 46: safevault.ListGroupsRequest
-	(*ListGroupsResponse)(nil),    // 47: safevault.ListGroupsResponse
-	(*Grant)(nil),                 // 48: safevault.Grant
-	(*Transfer)(nil),              // 49: safevault.Transfer
-	(*Revocation)(nil),            // 50: safevault.Revocation
+	(*Grant)(nil),                 // 38: safevault.Grant
+	(*Transfer)(nil),              // 39: safevault.Transfer
+	(*Revocation)(nil),            // 40: safevault.Revocation
 }
 var file_coordinator_proto_depIdxs = []int32{
 	6,  // 0: safevault.CreateFileResponse.nodes:type_name -> safevault.NodeInfo
-	6,  // 1: safevault.CreateVersionResponse.nodes:type_name -> safevault.NodeInfo
-	7,  // 2: safevault.ConfirmUploadRequest.manifest:type_name -> safevault.Manifest
-	15, // 3: safevault.ListFilesResponse.files:type_name -> safevault.FileInfo
-	7,  // 4: safevault.GetFileResponse.manifest:type_name -> safevault.Manifest
-	6,  // 5: safevault.GetFileResponse.nodes:type_name -> safevault.NodeInfo
-	48, // 6: safevault.GetFileResponse.grant:type_name -> safevault.Grant
+	38, // 1: safevault.CreateVersionRequest.grant:type_name -> safevault.Grant
+	6,  // 2: safevault.CreateVersionResponse.nodes:type_name -> safevault.NodeInfo
+	7,  // 3: safevault.ConfirmUploadRequest.manifest:type_name -> safevault.Manifest
+	15, // 4: safevault.ListFilesResponse.files:type_name -> safevault.FileInfo
+	7,  // 5: safevault.GetFileResponse.manifest:type_name -> safevault.Manifest
+	6,  // 6: safevault.GetFileResponse.nodes:type_name -> safevault.NodeInfo
 	19, // 7: safevault.ListVersionsResponse.versions:type_name -> safevault.VersionInfo
 	22, // 8: safevault.RenameFileRequest.names:type_name -> safevault.UserName
-	49, // 9: safevault.TransferFileRequest.transfer:type_name -> safevault.Transfer
-	48, // 10: safevault.ShareFileRequest.grant:type_name -> safevault.Grant
-	50, // 11: safevault.RevokeShareRequest.revocation:type_name -> safevault.Revocation
-	35, // 12: safevault.ListAccessResponse.entries:type_name -> safevault.AccessEntry
-	38, // 13: safevault.GroupInfo.members:type_name -> safevault.GroupMember
-	39, // 14: safevault.ListGroupsResponse.groups:type_name -> safevault.GroupInfo
+	38, // 9: safevault.RenameFileRequest.grant:type_name -> safevault.Grant
+	38, // 10: safevault.RemoveFileRequest.grant:type_name -> safevault.Grant
+	39, // 11: safevault.TransferFileRequest.transfer:type_name -> safevault.Transfer
+	40, // 12: safevault.RevokeShareRequest.revocation:type_name -> safevault.Revocation
+	38, // 13: safevault.ListAccessRequest.grant:type_name -> safevault.Grant
+	35, // 14: safevault.ListAccessResponse.entries:type_name -> safevault.AccessEntry
 	0,  // 15: safevault.Coordinator.Register:input_type -> safevault.RegisterRequest
 	2,  // 16: safevault.Coordinator.GetChallenge:input_type -> safevault.GetChallengeRequest
 	4,  // 17: safevault.Coordinator.Login:input_type -> safevault.LoginRequest
@@ -2804,34 +2349,24 @@ var file_coordinator_proto_depIdxs = []int32{
 	31, // 28: safevault.Coordinator.ShareFile:input_type -> safevault.ShareFileRequest
 	33, // 29: safevault.Coordinator.RevokeShare:input_type -> safevault.RevokeShareRequest
 	36, // 30: safevault.Coordinator.ListAccess:input_type -> safevault.ListAccessRequest
-	40, // 31: safevault.Coordinator.CreateGroup:input_type -> safevault.CreateGroupRequest
-	42, // 32: safevault.Coordinator.DeleteGroup:input_type -> safevault.DeleteGroupRequest
-	44, // 33: safevault.Coordinator.AddGroupMember:input_type -> safevault.GroupMemberRequest
-	44, // 34: safevault.Coordinator.RemoveGroupMember:input_type -> safevault.GroupMemberRequest
-	46, // 35: safevault.Coordinator.ListGroups:input_type -> safevault.ListGroupsRequest
-	1,  // 36: safevault.Coordinator.Register:output_type -> safevault.RegisterResponse
-	3,  // 37: safevault.Coordinator.GetChallenge:output_type -> safevault.GetChallengeResponse
-	5,  // 38: safevault.Coordinator.Login:output_type -> safevault.LoginResponse
-	9,  // 39: safevault.Coordinator.CreateFile:output_type -> safevault.CreateFileResponse
-	11, // 40: safevault.Coordinator.CreateVersion:output_type -> safevault.CreateVersionResponse
-	13, // 41: safevault.Coordinator.ConfirmUpload:output_type -> safevault.ConfirmUploadResponse
-	16, // 42: safevault.Coordinator.ListFiles:output_type -> safevault.ListFilesResponse
-	18, // 43: safevault.Coordinator.GetFile:output_type -> safevault.GetFileResponse
-	21, // 44: safevault.Coordinator.ListVersions:output_type -> safevault.ListVersionsResponse
-	24, // 45: safevault.Coordinator.RenameFile:output_type -> safevault.RenameFileResponse
-	26, // 46: safevault.Coordinator.RemoveFile:output_type -> safevault.RemoveFileResponse
-	28, // 47: safevault.Coordinator.TransferFile:output_type -> safevault.TransferFileResponse
-	30, // 48: safevault.Coordinator.GetUserKey:output_type -> safevault.GetUserKeyResponse
-	32, // 49: safevault.Coordinator.ShareFile:output_type -> safevault.ShareFileResponse
-	34, // 50: safevault.Coordinator.RevokeShare:output_type -> safevault.RevokeShareResponse
-	37, // 51: safevault.Coordinator.ListAccess:output_type -> safevault.ListAccessResponse
-	41, // 52: safevault.Coordinator.CreateGroup:output_type -> safevault.CreateGroupResponse
-	43, // 53: safevault.Coordinator.DeleteGroup:output_type -> safevault.DeleteGroupResponse
-	45, // 54: safevault.Coordinator.AddGroupMember:output_type -> safevault.GroupMemberResponse
-	45, // 55: safevault.Coordinator.RemoveGroupMember:output_type -> safevault.GroupMemberResponse
-	47, // 56: safevault.Coordinator.ListGroups:output_type -> safevault.ListGroupsResponse
-	36, // [36:57] is the sub-list for method output_type
-	15, // [15:36] is the sub-list for method input_type
+	1,  // 31: safevault.Coordinator.Register:output_type -> safevault.RegisterResponse
+	3,  // 32: safevault.Coordinator.GetChallenge:output_type -> safevault.GetChallengeResponse
+	5,  // 33: safevault.Coordinator.Login:output_type -> safevault.LoginResponse
+	9,  // 34: safevault.Coordinator.CreateFile:output_type -> safevault.CreateFileResponse
+	11, // 35: safevault.Coordinator.CreateVersion:output_type -> safevault.CreateVersionResponse
+	13, // 36: safevault.Coordinator.ConfirmUpload:output_type -> safevault.ConfirmUploadResponse
+	16, // 37: safevault.Coordinator.ListFiles:output_type -> safevault.ListFilesResponse
+	18, // 38: safevault.Coordinator.GetFile:output_type -> safevault.GetFileResponse
+	21, // 39: safevault.Coordinator.ListVersions:output_type -> safevault.ListVersionsResponse
+	24, // 40: safevault.Coordinator.RenameFile:output_type -> safevault.RenameFileResponse
+	26, // 41: safevault.Coordinator.RemoveFile:output_type -> safevault.RemoveFileResponse
+	28, // 42: safevault.Coordinator.TransferFile:output_type -> safevault.TransferFileResponse
+	30, // 43: safevault.Coordinator.GetUserKey:output_type -> safevault.GetUserKeyResponse
+	32, // 44: safevault.Coordinator.ShareFile:output_type -> safevault.ShareFileResponse
+	34, // 45: safevault.Coordinator.RevokeShare:output_type -> safevault.RevokeShareResponse
+	37, // 46: safevault.Coordinator.ListAccess:output_type -> safevault.ListAccessResponse
+	31, // [31:47] is the sub-list for method output_type
+	15, // [15:31] is the sub-list for method input_type
 	15, // [15:15] is the sub-list for extension type_name
 	15, // [15:15] is the sub-list for extension extendee
 	0,  // [0:15] is the sub-list for field type_name
@@ -2849,7 +2384,7 @@ func file_coordinator_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_coordinator_proto_rawDesc), len(file_coordinator_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   48,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

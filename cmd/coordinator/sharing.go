@@ -7,12 +7,14 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 
 	"safevault/internal/access"
 	"safevault/internal/metadata"
 	pb "safevault/proto"
 )
+
+// maxSealedGrant borne la taille d'une autorisation chiffrée (chaîne de 4 maillons au plus).
+const maxSealedGrant = 8 << 10
 
 // errUserNotFound est renvoyée pour un destinataire inconnu.
 var errUserNotFound = status.Error(codes.NotFound, "utilisateur inconnu")
@@ -21,14 +23,12 @@ var errUserNotFound = status.Error(codes.NotFound, "utilisateur inconnu")
 type fileAccessInfo struct {
 	file   metadata.File
 	user   metadata.User
-	rights uint32
-	grant  *pb.Grant // autorisation de l'utilisateur (nil pour le propriétaire)
+	owner  bool
+	rights uint32 // droits vérifiés de l'autorisation présentée (All pour le propriétaire)
 }
 
 // accessContext rassemble ce que le coordinateur sait d'un fichier pour vérifier une
-// autorisation : propriétaire actuel, anciens propriétaires et retraits d'accès. Le
-// coordinateur fait les mêmes vérifications que les nœuds, pour ne pas montrer un fichier
-// qu'ils refuseraient ; mais ce sont les nœuds qui décident.
+// autorisation présentée : propriétaire actuel, anciens propriétaires et retraits.
 func (s *coordinatorServer) accessContext(f metadata.File) (access.Context, error) {
 	owner, err := s.store.UserByID(f.OwnerID)
 	if err != nil {
@@ -52,24 +52,18 @@ func (s *coordinatorServer) accessContext(f metadata.File) (access.Context, erro
 	}, nil
 }
 
-// grantRights vérifie l'autorisation enregistrée signed pour la clé holder et renvoie ses droits.
-func (s *coordinatorServer) grantRights(f metadata.File, signed, holder []byte) (uint32, *pb.Grant, error) {
-	g := &pb.Grant{}
-	if err := proto.Unmarshal(signed, g); err != nil {
-		return 0, nil, err
-	}
-	c, err := s.accessContext(f)
-	if err != nil {
-		return 0, nil, err
-	}
-	rights, err := access.VerifyGrantFor(g, holder, access.Read, c)
-	return rights, g, err
-}
-
-// fileAccess renvoie les droits de l'utilisateur connecté sur le fichier fileID, et une
-// erreur s'il n'a pas les droits want. Un fichier auquel il n'a aucun accès est
-// « introuvable » : un utilisateur ne peut pas savoir si un identifiant existe chez un autre.
-func (s *coordinatorServer) fileAccess(ctx context.Context, fileID string, want uint32) (*fileAccessInfo, error) {
+// fileAccess renvoie le fichier fileID si l'utilisateur connecté y a accès.
+//
+// Le coordinateur ne garde que des autorisations chiffrées, qu'il ne sait pas lire. Pour
+// une action qui demande des droits (want ≠ 0 : nouvelle version, renommage, suppression,
+// liste des accès), le client présente donc son autorisation en clair, comme aux nœuds :
+// le coordinateur la vérifie (chaîne jusqu'au propriétaire, droits, expiration, retraits)
+// sans la garder. Pour une simple lecture (want = 0), il suffit d'être propriétaire ou
+// d'avoir un partage enregistré : ce sont les nœuds qui refuseront un accès expiré.
+//
+// Un fichier auquel l'utilisateur n'a aucun accès est « introuvable » : il ne peut pas
+// savoir si un identifiant existe chez un autre.
+func (s *coordinatorServer) fileAccess(ctx context.Context, fileID string, want uint32, presented *pb.Grant) (*fileAccessInfo, error) {
 	userID, _ := userFromContext(ctx)
 	setCallFile(ctx, fileID)
 	f, err := s.store.File(fileID)
@@ -85,23 +79,30 @@ func (s *coordinatorServer) fileAccess(ctx context.Context, fileID string, want 
 	}
 	a := &fileAccessInfo{file: f, user: user}
 	if f.OwnerID == userID {
-		a.rights = access.All
+		a.owner, a.rights = true, access.All
 		return a, nil
 	}
-	signed, err := s.store.Grant(f.ID, userID)
-	if errors.Is(err, metadata.ErrNotFound) {
-		return nil, errFileNotFound
-	}
+	shared, err := s.store.HasGrant(f.ID, userID)
 	if err != nil {
 		return nil, internalError(err)
 	}
-	a.rights, a.grant, err = s.grantRights(f, signed, user.PublicKey)
-	if err != nil {
-		return nil, errFileNotFound // autorisation expirée ou retirée
+	if !shared && presented == nil {
+		return nil, errFileNotFound
 	}
-	if a.rights&want != want {
-		return nil, status.Errorf(codes.PermissionDenied, "droits insuffisants : vous avez %s, il faut %s",
-			access.RightsString(a.rights), access.RightsString(want))
+	if want == 0 {
+		return a, nil
+	}
+	if presented == nil {
+		return nil, status.Errorf(codes.PermissionDenied, "présentez votre autorisation (il faut le droit %s)",
+			access.RightsString(want))
+	}
+	c, err := s.accessContext(f)
+	if err != nil {
+		return nil, internalError(err)
+	}
+	a.rights, err = access.VerifyGrantFor(presented, user.PublicKey, want, c)
+	if err != nil {
+		return nil, status.Errorf(codes.PermissionDenied, "autorisation refusée : %v", err)
 	}
 	return a, nil
 }
@@ -123,19 +124,20 @@ func (s *coordinatorServer) GetUserKey(ctx context.Context, req *pb.GetUserKeyRe
 	return &pb.GetUserKeyResponse{PublicKey: u.PublicKey}, nil
 }
 
-// ShareFile enregistre une autorisation signée par l'utilisateur connecté : le propriétaire,
-// un utilisateur qui a le droit de repartager (s) ou de gérer les accès (m), ou un ancien
-// propriétaire pour une autorisation signée avant le transfert. Le coordinateur vérifie
-// toute la chaîne avant de la garder, mais ce sont les nœuds qui l'acceptent ou non.
+// ShareFile enregistre un partage. L'autorisation arrive chiffrée pour le destinataire,
+// l'émetteur et le propriétaire : le coordinateur la range et la remet, sans connaître
+// les droits ni l'expiration. Il vérifie seulement que l'émetteur a lui-même accès au
+// fichier (propriétaire, partage enregistré, ou ancien propriétaire qui garde un accès au
+// moment d'un transfert). Ce sont les nœuds qui acceptent ou refusent l'autorisation.
 func (s *coordinatorServer) ShareFile(ctx context.Context, req *pb.ShareFileRequest) (*pb.ShareFileResponse, error) {
 	userID, _ := userFromContext(ctx)
-	g := req.Grant
-	if g == nil || len(req.EncryptedName) == 0 || len(req.EncryptedName) > maxNameSize {
-		return nil, status.Error(codes.InvalidArgument, "autorisation ou nom chiffré manquant")
+	if len(req.SealedGrant) == 0 || len(req.SealedGrant) > maxSealedGrant ||
+		len(req.EncryptedName) == 0 || len(req.EncryptedName) > maxNameSize {
+		return nil, status.Error(codes.InvalidArgument, "autorisation chiffrée ou nom manquant")
 	}
-	setCallFile(ctx, g.FileId)
+	setCallFile(ctx, req.FileId)
 
-	f, err := s.store.File(g.FileId)
+	f, err := s.store.File(req.FileId)
 	if errors.Is(err, metadata.ErrNotFound) {
 		return nil, errFileNotFound
 	}
@@ -146,6 +148,24 @@ func (s *coordinatorServer) ShareFile(ctx context.Context, req *pb.ShareFileRequ
 	if err != nil {
 		return nil, internalError(err)
 	}
+	allowed := f.OwnerID == userID
+	if !allowed {
+		if allowed, err = s.store.HasGrant(f.ID, userID); err != nil {
+			return nil, internalError(err)
+		}
+	}
+	if !allowed {
+		previous, err := s.store.PreviousOwners(f.ID)
+		if err != nil {
+			return nil, internalError(err)
+		}
+		for _, p := range previous {
+			allowed = allowed || bytes.Equal(p.PublicKey, issuer.PublicKey)
+		}
+	}
+	if !allowed {
+		return nil, errFileNotFound
+	}
 	grantee, err := s.store.UserByName(req.Grantee)
 	if errors.Is(err, metadata.ErrNotFound) {
 		return nil, errUserNotFound
@@ -153,25 +173,8 @@ func (s *coordinatorServer) ShareFile(ctx context.Context, req *pb.ShareFileRequ
 	if err != nil {
 		return nil, internalError(err)
 	}
-	if !bytes.Equal(g.IssuerPublicKey, issuer.PublicKey) {
-		return nil, status.Error(codes.InvalidArgument, "autorisation signée par une autre clé")
-	}
-	c, err := s.accessContext(f)
-	if err != nil {
-		return nil, internalError(err)
-	}
-	if _, err := access.VerifyGrantFor(g, grantee.PublicKey, access.Read, c); err != nil {
-		if errors.Is(err, access.ErrNotOwner) || errors.Is(err, access.ErrDelegation) {
-			return nil, status.Errorf(codes.PermissionDenied, "partage refusé : %v", err)
-		}
-		return nil, status.Errorf(codes.InvalidArgument, "autorisation refusée : %v", err)
-	}
 
-	signed, err := proto.Marshal(g)
-	if err != nil {
-		return nil, internalError(err)
-	}
-	err = s.store.PutGrant(g.FileId, grantee.ID, signed, req.EncryptedName)
+	err = s.store.PutGrant(f.ID, grantee.ID, userID, req.SealedGrant, req.EncryptedName)
 	switch {
 	case errors.Is(err, metadata.ErrNotFound):
 		return nil, errFileNotFound
@@ -186,14 +189,14 @@ func (s *coordinatorServer) ShareFile(ctx context.Context, req *pb.ShareFileRequ
 }
 
 // RevokeShare enregistre un retrait d'accès signé (propriétaire ou droit m) et retire le
-// partage : le destinataire ne voit plus le fichier, et les accès qu'il avait lui-même
-// donnés tombent avec le sien. Le client envoie la même révocation aux nœuds.
+// partage, puis ceux que la personne avait donnés, qui découlaient du sien. Le client
+// envoie la même révocation aux nœuds.
 func (s *coordinatorServer) RevokeShare(ctx context.Context, req *pb.RevokeShareRequest) (*pb.RevokeShareResponse, error) {
 	r := req.Revocation
 	if r == nil || r.FileId != req.FileId {
 		return nil, status.Error(codes.InvalidArgument, "révocation manquante")
 	}
-	a, err := s.fileAccess(ctx, req.FileId, access.Manage)
+	a, err := s.fileAccess(ctx, req.FileId, access.Manage, r.Authority)
 	if err != nil {
 		return nil, err
 	}
@@ -217,31 +220,25 @@ func (s *coordinatorServer) RevokeShare(ctx context.Context, req *pb.RevokeShare
 	if err := s.store.PutRevocation(a.file.ID, r.GranteePublicKey, r.RevokedAt); err != nil {
 		return nil, internalError(err)
 	}
-	if err := s.store.DeleteGrant(a.file.ID, grantee.ID); err != nil && !errors.Is(err, metadata.ErrNotFound) {
+	if _, err := s.store.DeleteGrantCascade(a.file.ID, grantee.ID); err != nil {
 		return nil, internalError(err)
-	}
-	// Les autorisations qui dépendaient de celle-ci ne valent plus rien : on les retire.
-	grants, err := s.store.GrantsOf(a.file.ID)
-	if err != nil {
-		return nil, internalError(err)
-	}
-	for _, g := range grants {
-		if _, _, err := s.grantRights(a.file, g.SignedGrant, g.Grantee.PublicKey); errors.Is(err, access.ErrRevoked) {
-			if err := s.store.DeleteGrant(a.file.ID, g.Grantee.ID); err != nil && !errors.Is(err, metadata.ErrNotFound) {
-				return nil, internalError(err)
-			}
-		}
 	}
 	return &pb.RevokeShareResponse{}, nil
 }
 
-// ListAccess liste qui a accès au fichier, avec quels droits (propriétaire, ou droit s ou m).
+// ListAccess liste qui a accès au fichier (propriétaire, ou droit s ou m). Les droits et
+// les expirations sont dans les autorisations chiffrées, que le client déchiffre.
 func (s *coordinatorServer) ListAccess(ctx context.Context, req *pb.ListAccessRequest) (*pb.ListAccessResponse, error) {
-	a, err := s.fileAccess(ctx, req.FileId, access.Read)
+	want := uint32(0)
+	userID, _ := userFromContext(ctx)
+	if f, err := s.store.File(req.FileId); err == nil && f.OwnerID != userID {
+		want = access.Read
+	}
+	a, err := s.fileAccess(ctx, req.FileId, want, req.Grant)
 	if err != nil {
 		return nil, err
 	}
-	if a.rights&(access.Share|access.Manage) == 0 {
+	if !a.owner && a.rights&(access.Share|access.Manage) == 0 {
 		return nil, status.Error(codes.PermissionDenied, "il faut le droit de partager (s) ou de gérer (m) pour voir les accès")
 	}
 	owner, err := s.store.UserByID(a.file.OwnerID)
@@ -249,25 +246,17 @@ func (s *coordinatorServer) ListAccess(ctx context.Context, req *pb.ListAccessRe
 		return nil, internalError(err)
 	}
 	resp := &pb.ListAccessResponse{Entries: []*pb.AccessEntry{{
-		Username: owner.Username, PublicKey: owner.PublicKey, Rights: access.All, Owner: true,
+		Username: owner.Username, PublicKey: owner.PublicKey, Owner: true,
 	}}}
 	grants, err := s.store.GrantsOf(a.file.ID)
 	if err != nil {
 		return nil, internalError(err)
 	}
-	for _, row := range grants {
-		rights, g, err := s.grantRights(a.file, row.SignedGrant, row.Grantee.PublicKey)
-		if err != nil {
-			continue // expirée ou retirée
-		}
-		entry := &pb.AccessEntry{
-			Username: row.Grantee.Username, PublicKey: row.Grantee.PublicKey, Rights: rights,
-			ExpiresAt: access.Expiry(g), GrantedAt: g.IssuedAt,
-		}
-		if issuer, err := s.store.UserByKey(g.IssuerPublicKey); err == nil {
-			entry.GrantedBy = issuer.Username
-		}
-		resp.Entries = append(resp.Entries, entry)
+	for _, g := range grants {
+		resp.Entries = append(resp.Entries, &pb.AccessEntry{
+			Username: g.Grantee.Username, PublicKey: g.Grantee.PublicKey, GrantedBy: g.Issuer,
+			GrantedAt: g.CreatedAt.Unix(), SealedGrant: g.SealedGrant,
+		})
 	}
 	return resp, nil
 }

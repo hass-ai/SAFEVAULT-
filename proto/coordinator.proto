@@ -73,6 +73,7 @@ message CreateFileResponse {
 message CreateVersionRequest {
   string file_id = 1;
   uint64 size = 2;
+  Grant grant = 3;                // autorisation de l'appelant (droit w), s'il n'est pas propriétaire
 }
 
 message CreateVersionResponse {
@@ -99,10 +100,12 @@ message FileInfo {
   uint64 size = 3;                // taille arrondie de la version actuelle
   string owner = 4;               // nom d'utilisateur du propriétaire
   bool shared = 5;                // vrai si le fichier est partagé AVEC l'utilisateur
-  uint32 rights = 6;              // droits de l'utilisateur (r = 1, w = 2, s = 4, d = 8, m = 16)
   uint32 version = 7;             // version actuelle
   int64 modified_at = 8;          // date de la version actuelle (secondes Unix)
-  int64 expires_at = 9;           // fin de l'accès partagé (0 = sans limite)
+  // Autorisation de l'utilisateur, chiffrée (enveloppe, voir internal/crypto) : droits et
+  // expiration ne sont lisibles que par lui, celui qui l'a donnée et le propriétaire.
+  bytes sealed_grant = 10;
+  reserved 6, 9;                  // anciens droits et expiration en clair
 }
 
 message ListFilesResponse {
@@ -119,10 +122,10 @@ message GetFileResponse {
   uint32 t = 2;
   Manifest manifest = 3;
   repeated NodeInfo nodes = 4;
-  Grant grant = 5;                // autorisation de l'utilisateur, à présenter aux nœuds (absente pour le propriétaire)
   uint32 version = 6;             // version renvoyée
-  uint32 rights = 7;              // droits de l'utilisateur
   uint32 current_version = 8;
+  bytes sealed_grant = 9;         // autorisation chiffrée de l'utilisateur (vide pour le propriétaire)
+  reserved 5, 7;                  // anciens autorisation et droits en clair
 }
 
 message VersionInfo {
@@ -151,6 +154,7 @@ message UserName {
 message RenameFileRequest {
   string file_id = 1;
   repeated UserName names = 2;
+  Grant grant = 3;                // autorisation de l'appelant (droit m), s'il n'est pas propriétaire
 }
 
 message RenameFileResponse {}
@@ -159,6 +163,7 @@ message RenameFileResponse {}
 // sur les nœuds.
 message RemoveFileRequest {
   string file_id = 1;
+  Grant grant = 2;                // autorisation de l'appelant (droit d), s'il n'est pas propriétaire
 }
 
 message RemoveFileResponse {}
@@ -182,10 +187,14 @@ message GetUserKeyResponse {
   bytes public_key = 1; // clé publique Ed25519 ; son empreinte est affichée au propriétaire
 }
 
+// Enregistre un partage. Le coordinateur range l'autorisation chiffrée sans pouvoir la
+// lire : ce sont les nœuds qui la vérifieront quand le destinataire la présentera.
 message ShareFileRequest {
   string grantee = 1;          // nom d'utilisateur du destinataire
-  Grant grant = 2;             // signée par l'appelant (propriétaire, ou droit s ou m)
   bytes encrypted_name = 3;    // nom du fichier chiffré pour le destinataire
+  string file_id = 4;
+  bytes sealed_grant = 5;      // autorisation chiffrée pour le destinataire, l'émetteur et le propriétaire
+  reserved 2;                  // ancienne autorisation en clair
 }
 
 message ShareFileResponse {}
@@ -201,42 +210,21 @@ message RevokeShareResponse {}
 message AccessEntry {
   string username = 1;
   bytes public_key = 2;
-  uint32 rights = 3;
-  int64 expires_at = 4;        // 0 = sans limite
-  string granted_by = 5;       // utilisateur qui a signé l'autorisation
-  int64 granted_at = 6;
+  string granted_by = 5;       // utilisateur qui a donné l'accès
+  int64 granted_at = 6;        // date d'enregistrement du partage
   bool owner = 7;
+  bytes sealed_grant = 8;      // autorisation chiffrée : droits et expiration lisibles par ses destinataires
+  reserved 3, 4;               // anciens droits et expiration en clair
 }
 
 message ListAccessRequest {
   string file_id = 1;
+  Grant grant = 2;             // autorisation de l'appelant (droit s ou m), s'il n'est pas propriétaire
 }
 
 message ListAccessResponse {
   repeated AccessEntry entries = 1;  // le propriétaire d'abord
 }
-
-// ---------- Groupes ----------
-
-message GroupMember {
-  string username = 1;
-  bytes public_key = 2;
-}
-
-message GroupInfo {
-  string name = 1;
-  string owner = 2;
-  repeated GroupMember members = 3;
-}
-
-message CreateGroupRequest { string name = 1; }
-message CreateGroupResponse {}
-message DeleteGroupRequest { string name = 1; }
-message DeleteGroupResponse {}
-message GroupMemberRequest { string group = 1; string username = 2; }
-message GroupMemberResponse {}
-message ListGroupsRequest {}
-message ListGroupsResponse { repeated GroupInfo groups = 1; }
 
 service Coordinator {
   // Inscrit un utilisateur avec sa clé publique.
@@ -267,17 +255,11 @@ service Coordinator {
 
   // Renvoie la clé publique d'un utilisateur, pour lui partager un fichier.
   rpc GetUserKey(GetUserKeyRequest) returns (GetUserKeyResponse);
-  // Enregistre une autorisation (propriétaire, ou droit s ou m).
+  // Enregistre un partage (autorisation chiffrée, vérifiée ensuite par les nœuds).
   rpc ShareFile(ShareFileRequest) returns (ShareFileResponse);
   // Retire un accès (propriétaire ou droit m).
   rpc RevokeShare(RevokeShareRequest) returns (RevokeShareResponse);
-  // Liste qui a accès au fichier, avec quels droits.
+  // Liste qui a accès au fichier ; les droits sont dans les autorisations chiffrées.
   rpc ListAccess(ListAccessRequest) returns (ListAccessResponse);
 
-  // Groupes d'utilisateurs, pour partager avec plusieurs personnes à la fois.
-  rpc CreateGroup(CreateGroupRequest) returns (CreateGroupResponse);
-  rpc DeleteGroup(DeleteGroupRequest) returns (DeleteGroupResponse);
-  rpc AddGroupMember(GroupMemberRequest) returns (GroupMemberResponse);
-  rpc RemoveGroupMember(GroupMemberRequest) returns (GroupMemberResponse);
-  rpc ListGroups(ListGroupsRequest) returns (ListGroupsResponse);
 }

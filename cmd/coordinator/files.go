@@ -78,7 +78,7 @@ func (s *coordinatorServer) CreateFile(ctx context.Context, req *pb.CreateFileRe
 // CreateVersion commence le dépôt d'une nouvelle version (propriétaire ou droit w). Les
 // parts vont aux mêmes nœuds que les versions précédentes, qui connaissent les droits.
 func (s *coordinatorServer) CreateVersion(ctx context.Context, req *pb.CreateVersionRequest) (*pb.CreateVersionResponse, error) {
-	a, err := s.fileAccess(ctx, req.FileId, access.Write)
+	a, err := s.fileAccess(ctx, req.FileId, access.Write, req.Grant)
 	if err != nil {
 		return nil, err
 	}
@@ -153,17 +153,15 @@ func (s *coordinatorServer) ListFiles(ctx context.Context, req *pb.ListFilesRequ
 	resp := &pb.ListFilesResponse{}
 	for _, f := range owned {
 		info := &pb.FileInfo{FileId: f.ID, EncryptedName: f.Name, Size: f.Size, Owner: user.Username,
-			Rights: access.All, Version: f.CurrentVersion}
+			Version: f.CurrentVersion}
 		s.setModified(info)
 		resp.Files = append(resp.Files, info)
 	}
 	for _, f := range shared {
-		rights, g, err := s.grantRights(f.File, f.SignedGrant, user.PublicKey)
-		if err != nil {
-			continue // autorisation expirée ou retirée : le fichier n'est plus visible
-		}
+		// Droits et expiration sont dans l'autorisation chiffrée : c'est le client qui la
+		// lit, et qui masque un accès expiré.
 		info := &pb.FileInfo{FileId: f.ID, EncryptedName: f.EncryptedName, Size: f.Size, Owner: f.Owner,
-			Shared: true, Rights: rights, Version: f.CurrentVersion, ExpiresAt: access.Expiry(g)}
+			Shared: true, Version: f.CurrentVersion, SealedGrant: f.SealedGrant}
 		s.setModified(info)
 		resp.Files = append(resp.Files, info)
 	}
@@ -178,9 +176,10 @@ func (s *coordinatorServer) setModified(info *pb.FileInfo) {
 }
 
 // GetFile renvoie ce qu'il faut pour relire une version d'un fichier : époque, seuil,
-// manifeste et nœuds. Un destinataire reçoit aussi son autorisation, à présenter aux nœuds.
+// manifeste et nœuds. Un destinataire reçoit aussi son autorisation chiffrée, qu'il
+// déchiffre pour la présenter aux nœuds.
 func (s *coordinatorServer) GetFile(ctx context.Context, req *pb.GetFileRequest) (*pb.GetFileResponse, error) {
-	a, err := s.fileAccess(ctx, req.FileId, access.Read)
+	a, err := s.fileAccess(ctx, req.FileId, 0, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -198,6 +197,12 @@ func (s *coordinatorServer) GetFile(ctx context.Context, req *pb.GetFileRequest)
 	if err != nil {
 		return nil, internalError(err)
 	}
+	var sealed []byte
+	if !a.owner {
+		if sealed, err = s.store.Grant(a.file.ID, a.user.ID); err != nil && !errors.Is(err, metadata.ErrNotFound) {
+			return nil, internalError(err)
+		}
+	}
 	return &pb.GetFileResponse{
 		Epoch: a.file.Epoch,
 		T:     a.file.T,
@@ -208,16 +213,15 @@ func (s *coordinatorServer) GetFile(ctx context.Context, req *pb.GetFileRequest)
 			Size:        m.Size,
 		},
 		Nodes:          nodeInfosUpFirst(nodes),
-		Grant:          a.grant,
 		Version:        v.Number,
-		Rights:         a.rights,
 		CurrentVersion: a.file.CurrentVersion,
+		SealedGrant:    sealed,
 	}, nil
 }
 
 // ListVersions liste les versions confirmées d'un fichier (droit r).
 func (s *coordinatorServer) ListVersions(ctx context.Context, req *pb.ListVersionsRequest) (*pb.ListVersionsResponse, error) {
-	a, err := s.fileAccess(ctx, req.FileId, access.Read)
+	a, err := s.fileAccess(ctx, req.FileId, 0, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +240,7 @@ func (s *coordinatorServer) ListVersions(ctx context.Context, req *pb.ListVersio
 // RenameFile remplace le nom chiffré du fichier pour chaque utilisateur cité (propriétaire
 // ou droit m). Le client a chiffré le nouveau nom pour chacun.
 func (s *coordinatorServer) RenameFile(ctx context.Context, req *pb.RenameFileRequest) (*pb.RenameFileResponse, error) {
-	a, err := s.fileAccess(ctx, req.FileId, access.Manage)
+	a, err := s.fileAccess(ctx, req.FileId, access.Manage, req.Grant)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +273,7 @@ func (s *coordinatorServer) RenameFile(ctx context.Context, req *pb.RenameFileRe
 // RemoveFile supprime un fichier chez le coordinateur (propriétaire ou droit d), une fois
 // ses parts et ses blocs effacés des nœuds par le client.
 func (s *coordinatorServer) RemoveFile(ctx context.Context, req *pb.RemoveFileRequest) (*pb.RemoveFileResponse, error) {
-	a, err := s.fileAccess(ctx, req.FileId, access.Delete)
+	a, err := s.fileAccess(ctx, req.FileId, access.Delete, req.Grant)
 	if err != nil {
 		return nil, err
 	}
@@ -286,11 +290,11 @@ func (s *coordinatorServer) TransferFile(ctx context.Context, req *pb.TransferFi
 	if t == nil || len(req.EncryptedName) == 0 || len(req.EncryptedName) > maxNameSize {
 		return nil, status.Error(codes.InvalidArgument, "transfert ou nom chiffré manquant")
 	}
-	a, err := s.fileAccess(ctx, t.FileId, access.All)
+	a, err := s.fileAccess(ctx, t.FileId, 0, nil)
 	if err != nil {
 		return nil, err
 	}
-	if a.grant != nil {
+	if !a.owner {
 		return nil, status.Error(codes.PermissionDenied, "seul le propriétaire peut transférer le fichier")
 	}
 	newOwner, err := s.store.UserByName(req.NewOwner)

@@ -75,7 +75,7 @@ func TestTransferAndDelete(t *testing.T) {
 	addNodes(t, s, 5)
 	alice, bob := newUser(t, s, "alice"), newUser(t, s, "bob")
 	readyFile(t, s, "f1", alice)
-	mustNil(t, s.PutGrant("f1", bob, []byte("g"), []byte("n")))
+	mustNil(t, s.PutGrant("f1", bob, alice, []byte("g"), []byte("n")))
 	mustNil(t, s.PutRevocation("f1", make([]byte, 32), 10))
 
 	mustNil(t, s.TransferFile("f1", bob, 1234, []byte("nom pour bob")))
@@ -105,35 +105,9 @@ func TestTransferAndDelete(t *testing.T) {
 	}
 }
 
-func TestGroupsStore(t *testing.T) {
-	s, _ := openStore(t)
-	alice, bob, carol := newUser(t, s, "alice"), newUser(t, s, "bob"), newUser(t, s, "carol")
-	mustNil(t, s.CreateGroup(alice, "equipe"))
-	mustNil(t, s.CreateGroup(alice, "vide"))
-	if err := s.CreateGroup(alice, "equipe"); !errors.Is(err, ErrAlreadyExists) {
-		t.Fatalf("groupe en double : %v", err)
-	}
-	mustNil(t, s.CreateGroup(bob, "equipe")) // même nom, autre propriétaire
-	mustNil(t, s.AddGroupMember(alice, "equipe", bob))
-	mustNil(t, s.AddGroupMember(alice, "equipe", carol))
-	mustNil(t, s.AddGroupMember(alice, "equipe", carol)) // sans effet
-	mustNil(t, s.RemoveGroupMember(alice, "equipe", carol))
-	if err := s.RemoveGroupMember(alice, "equipe", carol); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("retrait d'un non-membre : %v", err)
-	}
-	groups, err := s.Groups(alice)
-	if err != nil || len(groups) != 2 || groups[0].Name != "equipe" || len(groups[0].Members) != 1 ||
-		groups[0].Members[0].Username != "bob" || len(groups[1].Members) != 0 {
-		t.Fatalf("Groups : %+v, %v", groups, err)
-	}
-	mustNil(t, s.DeleteGroup(alice, "equipe"))
-	if err := s.AddGroupMember(alice, "equipe", bob); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("ajout à un groupe supprimé : %v", err)
-	}
-}
-
 // TestMigrationFromV2 vérifie qu'un fichier déposé avec le schéma 2 devient la version 1
-// de ce fichier, avec son manifeste et ses partages.
+// de ce fichier, avec son manifeste. Ses partages, dont l'autorisation était en clair,
+// sont supprimés par la migration vers le schéma 4 : ils sont à refaire.
 func TestMigrationFromV2(t *testing.T) {
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "coordinator.db")+"?_pragma=foreign_keys(ON)")
@@ -164,7 +138,12 @@ func TestMigrationFromV2(t *testing.T) {
 	if f, _ := s.File("f1"); f.CurrentVersion != 1 {
 		t.Fatalf("version actuelle : %d", f.CurrentVersion)
 	}
-	if shared, err := s.FilesSharedWith(2); err != nil || len(shared) != 1 {
-		t.Fatalf("partage perdu : %+v, %v", shared, err)
+	if shared, err := s.FilesSharedWith(2); err != nil || len(shared) != 0 {
+		t.Fatalf("un partage en clair a survécu à la migration : %+v, %v", shared, err)
+	}
+	var tables int
+	s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name IN ('user_groups', 'group_members')`).Scan(&tables)
+	if tables != 0 {
+		t.Fatal("les tables de groupes existent encore")
 	}
 }

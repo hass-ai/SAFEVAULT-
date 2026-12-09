@@ -21,27 +21,22 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Coordinator_Register_FullMethodName          = "/safevault.Coordinator/Register"
-	Coordinator_GetChallenge_FullMethodName      = "/safevault.Coordinator/GetChallenge"
-	Coordinator_Login_FullMethodName             = "/safevault.Coordinator/Login"
-	Coordinator_CreateFile_FullMethodName        = "/safevault.Coordinator/CreateFile"
-	Coordinator_CreateVersion_FullMethodName     = "/safevault.Coordinator/CreateVersion"
-	Coordinator_ConfirmUpload_FullMethodName     = "/safevault.Coordinator/ConfirmUpload"
-	Coordinator_ListFiles_FullMethodName         = "/safevault.Coordinator/ListFiles"
-	Coordinator_GetFile_FullMethodName           = "/safevault.Coordinator/GetFile"
-	Coordinator_ListVersions_FullMethodName      = "/safevault.Coordinator/ListVersions"
-	Coordinator_RenameFile_FullMethodName        = "/safevault.Coordinator/RenameFile"
-	Coordinator_RemoveFile_FullMethodName        = "/safevault.Coordinator/RemoveFile"
-	Coordinator_TransferFile_FullMethodName      = "/safevault.Coordinator/TransferFile"
-	Coordinator_GetUserKey_FullMethodName        = "/safevault.Coordinator/GetUserKey"
-	Coordinator_ShareFile_FullMethodName         = "/safevault.Coordinator/ShareFile"
-	Coordinator_RevokeShare_FullMethodName       = "/safevault.Coordinator/RevokeShare"
-	Coordinator_ListAccess_FullMethodName        = "/safevault.Coordinator/ListAccess"
-	Coordinator_CreateGroup_FullMethodName       = "/safevault.Coordinator/CreateGroup"
-	Coordinator_DeleteGroup_FullMethodName       = "/safevault.Coordinator/DeleteGroup"
-	Coordinator_AddGroupMember_FullMethodName    = "/safevault.Coordinator/AddGroupMember"
-	Coordinator_RemoveGroupMember_FullMethodName = "/safevault.Coordinator/RemoveGroupMember"
-	Coordinator_ListGroups_FullMethodName        = "/safevault.Coordinator/ListGroups"
+	Coordinator_Register_FullMethodName      = "/safevault.Coordinator/Register"
+	Coordinator_GetChallenge_FullMethodName  = "/safevault.Coordinator/GetChallenge"
+	Coordinator_Login_FullMethodName         = "/safevault.Coordinator/Login"
+	Coordinator_CreateFile_FullMethodName    = "/safevault.Coordinator/CreateFile"
+	Coordinator_CreateVersion_FullMethodName = "/safevault.Coordinator/CreateVersion"
+	Coordinator_ConfirmUpload_FullMethodName = "/safevault.Coordinator/ConfirmUpload"
+	Coordinator_ListFiles_FullMethodName     = "/safevault.Coordinator/ListFiles"
+	Coordinator_GetFile_FullMethodName       = "/safevault.Coordinator/GetFile"
+	Coordinator_ListVersions_FullMethodName  = "/safevault.Coordinator/ListVersions"
+	Coordinator_RenameFile_FullMethodName    = "/safevault.Coordinator/RenameFile"
+	Coordinator_RemoveFile_FullMethodName    = "/safevault.Coordinator/RemoveFile"
+	Coordinator_TransferFile_FullMethodName  = "/safevault.Coordinator/TransferFile"
+	Coordinator_GetUserKey_FullMethodName    = "/safevault.Coordinator/GetUserKey"
+	Coordinator_ShareFile_FullMethodName     = "/safevault.Coordinator/ShareFile"
+	Coordinator_RevokeShare_FullMethodName   = "/safevault.Coordinator/RevokeShare"
+	Coordinator_ListAccess_FullMethodName    = "/safevault.Coordinator/ListAccess"
 )
 
 // CoordinatorClient is the client API for Coordinator service.
@@ -74,18 +69,12 @@ type CoordinatorClient interface {
 	TransferFile(ctx context.Context, in *TransferFileRequest, opts ...grpc.CallOption) (*TransferFileResponse, error)
 	// Renvoie la clé publique d'un utilisateur, pour lui partager un fichier.
 	GetUserKey(ctx context.Context, in *GetUserKeyRequest, opts ...grpc.CallOption) (*GetUserKeyResponse, error)
-	// Enregistre une autorisation (propriétaire, ou droit s ou m).
+	// Enregistre un partage (autorisation chiffrée, vérifiée ensuite par les nœuds).
 	ShareFile(ctx context.Context, in *ShareFileRequest, opts ...grpc.CallOption) (*ShareFileResponse, error)
 	// Retire un accès (propriétaire ou droit m).
 	RevokeShare(ctx context.Context, in *RevokeShareRequest, opts ...grpc.CallOption) (*RevokeShareResponse, error)
-	// Liste qui a accès au fichier, avec quels droits.
+	// Liste qui a accès au fichier ; les droits sont dans les autorisations chiffrées.
 	ListAccess(ctx context.Context, in *ListAccessRequest, opts ...grpc.CallOption) (*ListAccessResponse, error)
-	// Groupes d'utilisateurs, pour partager avec plusieurs personnes à la fois.
-	CreateGroup(ctx context.Context, in *CreateGroupRequest, opts ...grpc.CallOption) (*CreateGroupResponse, error)
-	DeleteGroup(ctx context.Context, in *DeleteGroupRequest, opts ...grpc.CallOption) (*DeleteGroupResponse, error)
-	AddGroupMember(ctx context.Context, in *GroupMemberRequest, opts ...grpc.CallOption) (*GroupMemberResponse, error)
-	RemoveGroupMember(ctx context.Context, in *GroupMemberRequest, opts ...grpc.CallOption) (*GroupMemberResponse, error)
-	ListGroups(ctx context.Context, in *ListGroupsRequest, opts ...grpc.CallOption) (*ListGroupsResponse, error)
 }
 
 type coordinatorClient struct {
@@ -256,56 +245,6 @@ func (c *coordinatorClient) ListAccess(ctx context.Context, in *ListAccessReques
 	return out, nil
 }
 
-func (c *coordinatorClient) CreateGroup(ctx context.Context, in *CreateGroupRequest, opts ...grpc.CallOption) (*CreateGroupResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(CreateGroupResponse)
-	err := c.cc.Invoke(ctx, Coordinator_CreateGroup_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *coordinatorClient) DeleteGroup(ctx context.Context, in *DeleteGroupRequest, opts ...grpc.CallOption) (*DeleteGroupResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(DeleteGroupResponse)
-	err := c.cc.Invoke(ctx, Coordinator_DeleteGroup_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *coordinatorClient) AddGroupMember(ctx context.Context, in *GroupMemberRequest, opts ...grpc.CallOption) (*GroupMemberResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GroupMemberResponse)
-	err := c.cc.Invoke(ctx, Coordinator_AddGroupMember_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *coordinatorClient) RemoveGroupMember(ctx context.Context, in *GroupMemberRequest, opts ...grpc.CallOption) (*GroupMemberResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GroupMemberResponse)
-	err := c.cc.Invoke(ctx, Coordinator_RemoveGroupMember_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *coordinatorClient) ListGroups(ctx context.Context, in *ListGroupsRequest, opts ...grpc.CallOption) (*ListGroupsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListGroupsResponse)
-	err := c.cc.Invoke(ctx, Coordinator_ListGroups_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // CoordinatorServer is the server API for Coordinator service.
 // All implementations must embed UnimplementedCoordinatorServer
 // for forward compatibility.
@@ -336,18 +275,12 @@ type CoordinatorServer interface {
 	TransferFile(context.Context, *TransferFileRequest) (*TransferFileResponse, error)
 	// Renvoie la clé publique d'un utilisateur, pour lui partager un fichier.
 	GetUserKey(context.Context, *GetUserKeyRequest) (*GetUserKeyResponse, error)
-	// Enregistre une autorisation (propriétaire, ou droit s ou m).
+	// Enregistre un partage (autorisation chiffrée, vérifiée ensuite par les nœuds).
 	ShareFile(context.Context, *ShareFileRequest) (*ShareFileResponse, error)
 	// Retire un accès (propriétaire ou droit m).
 	RevokeShare(context.Context, *RevokeShareRequest) (*RevokeShareResponse, error)
-	// Liste qui a accès au fichier, avec quels droits.
+	// Liste qui a accès au fichier ; les droits sont dans les autorisations chiffrées.
 	ListAccess(context.Context, *ListAccessRequest) (*ListAccessResponse, error)
-	// Groupes d'utilisateurs, pour partager avec plusieurs personnes à la fois.
-	CreateGroup(context.Context, *CreateGroupRequest) (*CreateGroupResponse, error)
-	DeleteGroup(context.Context, *DeleteGroupRequest) (*DeleteGroupResponse, error)
-	AddGroupMember(context.Context, *GroupMemberRequest) (*GroupMemberResponse, error)
-	RemoveGroupMember(context.Context, *GroupMemberRequest) (*GroupMemberResponse, error)
-	ListGroups(context.Context, *ListGroupsRequest) (*ListGroupsResponse, error)
 	mustEmbedUnimplementedCoordinatorServer()
 }
 
@@ -405,21 +338,6 @@ func (UnimplementedCoordinatorServer) RevokeShare(context.Context, *RevokeShareR
 }
 func (UnimplementedCoordinatorServer) ListAccess(context.Context, *ListAccessRequest) (*ListAccessResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListAccess not implemented")
-}
-func (UnimplementedCoordinatorServer) CreateGroup(context.Context, *CreateGroupRequest) (*CreateGroupResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method CreateGroup not implemented")
-}
-func (UnimplementedCoordinatorServer) DeleteGroup(context.Context, *DeleteGroupRequest) (*DeleteGroupResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method DeleteGroup not implemented")
-}
-func (UnimplementedCoordinatorServer) AddGroupMember(context.Context, *GroupMemberRequest) (*GroupMemberResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method AddGroupMember not implemented")
-}
-func (UnimplementedCoordinatorServer) RemoveGroupMember(context.Context, *GroupMemberRequest) (*GroupMemberResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method RemoveGroupMember not implemented")
-}
-func (UnimplementedCoordinatorServer) ListGroups(context.Context, *ListGroupsRequest) (*ListGroupsResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ListGroups not implemented")
 }
 func (UnimplementedCoordinatorServer) mustEmbedUnimplementedCoordinatorServer() {}
 func (UnimplementedCoordinatorServer) testEmbeddedByValue()                     {}
@@ -730,96 +648,6 @@ func _Coordinator_ListAccess_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Coordinator_CreateGroup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CreateGroupRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CoordinatorServer).CreateGroup(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Coordinator_CreateGroup_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CoordinatorServer).CreateGroup(ctx, req.(*CreateGroupRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _Coordinator_DeleteGroup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(DeleteGroupRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CoordinatorServer).DeleteGroup(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Coordinator_DeleteGroup_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CoordinatorServer).DeleteGroup(ctx, req.(*DeleteGroupRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _Coordinator_AddGroupMember_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GroupMemberRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CoordinatorServer).AddGroupMember(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Coordinator_AddGroupMember_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CoordinatorServer).AddGroupMember(ctx, req.(*GroupMemberRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _Coordinator_RemoveGroupMember_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(GroupMemberRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CoordinatorServer).RemoveGroupMember(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Coordinator_RemoveGroupMember_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CoordinatorServer).RemoveGroupMember(ctx, req.(*GroupMemberRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _Coordinator_ListGroups_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListGroupsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CoordinatorServer).ListGroups(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: Coordinator_ListGroups_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CoordinatorServer).ListGroups(ctx, req.(*ListGroupsRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 // Coordinator_ServiceDesc is the grpc.ServiceDesc for Coordinator service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -890,26 +718,6 @@ var Coordinator_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListAccess",
 			Handler:    _Coordinator_ListAccess_Handler,
-		},
-		{
-			MethodName: "CreateGroup",
-			Handler:    _Coordinator_CreateGroup_Handler,
-		},
-		{
-			MethodName: "DeleteGroup",
-			Handler:    _Coordinator_DeleteGroup_Handler,
-		},
-		{
-			MethodName: "AddGroupMember",
-			Handler:    _Coordinator_AddGroupMember_Handler,
-		},
-		{
-			MethodName: "RemoveGroupMember",
-			Handler:    _Coordinator_RemoveGroupMember_Handler,
-		},
-		{
-			MethodName: "ListGroups",
-			Handler:    _Coordinator_ListGroups_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

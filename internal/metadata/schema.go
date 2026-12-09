@@ -12,7 +12,9 @@ import (
 //	1 : schéma initial
 //	2 : partages de fichiers (table grants)
 //	3 : versions, droits étendus, retraits d'accès, transferts de propriété, groupes
-const schemaVersion = 3
+//	4 : autorisations chiffrées (le coordinateur ne lit plus les droits), émetteur de
+//	    chaque partage, groupes déplacés chez le client
+const schemaVersion = 4
 
 // schemaV1 crée les tables du coordinateur. Les dates sont des secondes Unix (INTEGER).
 //
@@ -187,6 +189,21 @@ CREATE TABLE group_members (
 );
 `
 
+// schemaV4 rend les droits illisibles pour le coordinateur : chaque partage garde une
+// autorisation chiffrée (enveloppe pour le destinataire, l'émetteur et le propriétaire)
+// au lieu de l'autorisation en clair, et l'émetteur du partage, qui sert à retirer en
+// cascade les accès qu'une personne avait donnés. Les partages en clair existants ne
+// peuvent pas être rechiffrés par le coordinateur : ils sont supprimés et sont à refaire.
+// Les groupes sont désormais gardés par le client.
+const schemaV4 = `
+DELETE FROM grants;
+ALTER TABLE grants RENAME COLUMN signed_grant TO sealed_grant;
+ALTER TABLE grants ADD COLUMN issuer_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
+CREATE INDEX grants_by_issuer ON grants(file_id, issuer_id);
+DROP TABLE group_members;
+DROP TABLE user_groups;
+`
+
 // migrate amène la base à la version schemaVersion, étape par étape, et refuse une base
 // d'une version inconnue. Toutes les étapes sont faites dans une seule transaction :
 // une base n'est jamais laissée à moitié migrée.
@@ -226,6 +243,11 @@ func migrate(db *sql.DB, now time.Time) error {
 	}
 	if version < 3 {
 		if _, err := tx.Exec(schemaV3); err != nil {
+			return err
+		}
+	}
+	if version < 4 {
+		if _, err := tx.Exec(schemaV4); err != nil {
 			return err
 		}
 	}

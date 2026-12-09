@@ -24,7 +24,7 @@ func TestGrants(t *testing.T) {
 	alice, bob, charlie := newUser(t, s, "alice"), newUser(t, s, "bob"), newUser(t, s, "charlie")
 	readyFile(t, s, "f1", alice)
 
-	if err := s.PutGrant("f1", bob, []byte("autorisation"), []byte("nom pour bob")); err != nil {
+	if err := s.PutGrant("f1", bob, alice, []byte("autorisation"), []byte("nom pour bob")); err != nil {
 		t.Fatal(err)
 	}
 	g, err := s.Grant("f1", bob)
@@ -44,25 +44,52 @@ func TestGrants(t *testing.T) {
 	}
 
 	// Un nouveau partage avec bob remplace l'ancien.
-	if err := s.PutGrant("f1", bob, []byte("autorisation 2"), []byte("nom")); err != nil {
+	if err := s.PutGrant("f1", bob, alice, []byte("autorisation 2"), []byte("nom")); err != nil {
 		t.Fatal(err)
 	}
 	if g, _ := s.Grant("f1", bob); string(g) != "autorisation 2" {
 		t.Fatalf("autorisation non remplacée : %q", g)
 	}
 
-	// Retirer un partage inexistant.
-	if err := s.DeleteGrant("f1", charlie); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("retrait d'un partage inexistant : %v", err)
+	// Retirer un partage inexistant ne retire rien.
+	if n, err := s.DeleteGrantCascade("f1", charlie); err != nil || n != 0 {
+		t.Fatalf("retrait d'un partage inexistant : %d, %v", n, err)
 	}
-	if err := s.DeleteGrant("f1", bob); err != nil {
-		t.Fatal(err)
+	if n, err := s.DeleteGrantCascade("f1", bob); err != nil || n != 1 {
+		t.Fatalf("retrait : %d, %v", n, err)
 	}
 	if shared, _ := s.FilesSharedWith(bob); len(shared) != 0 {
 		t.Fatalf("partage toujours visible après retrait : %+v", shared)
 	}
-	if err := s.DeleteGrant("f1", bob); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("second retrait : %v", err)
+}
+
+// TestGrantCascade vérifie qu'en retirant bob, on retire aussi les accès qu'il avait
+// donnés (à carol, puis par carol à dave), mais pas ceux donnés par alice.
+func TestGrantCascade(t *testing.T) {
+	s, _ := openStore(t)
+	addNodes(t, s, 5)
+	alice, bob := newUser(t, s, "alice"), newUser(t, s, "bob")
+	carol, dave, erin := newUser(t, s, "carol"), newUser(t, s, "dave"), newUser(t, s, "erin")
+	readyFile(t, s, "f1", alice)
+	for _, g := range [][2]int64{{bob, alice}, {carol, bob}, {dave, carol}, {erin, alice}} {
+		mustNil(t, s.PutGrant("f1", g[0], g[1], []byte("chiffré"), []byte("nom")))
+	}
+	rows, _ := s.GrantsOf("f1")
+	for _, r := range rows {
+		if r.Grantee.Username == "carol" && r.Issuer != "bob" {
+			t.Fatalf("carol a reçu son accès de %q, attendu bob", r.Issuer)
+		}
+	}
+	if n, err := s.DeleteGrantCascade("f1", bob); err != nil || n != 3 {
+		t.Fatalf("retrait en cascade : %d partages retirés, %v (attendu 3)", n, err)
+	}
+	for _, u := range []int64{bob, carol, dave} {
+		if ok, _ := s.HasGrant("f1", u); ok {
+			t.Fatalf("l'utilisateur %d a encore accès", u)
+		}
+	}
+	if ok, _ := s.HasGrant("f1", erin); !ok {
+		t.Fatal("l'accès d'erin, donné par alice, a été retiré à tort")
 	}
 }
 
@@ -83,7 +110,7 @@ func TestPutGrantRules(t *testing.T) {
 		"partage au propriétaire": {"f1", bob, alice, ErrInvalidArgument},
 	}
 	for name, c := range cases {
-		if err := s.PutGrant(c.fileID, c.grantee, []byte("g"), []byte("n")); !errors.Is(err, c.want) {
+		if err := s.PutGrant(c.fileID, c.grantee, alice, []byte("g"), []byte("n")); !errors.Is(err, c.want) {
 			t.Errorf("%s : erreur %v, attendue %v", name, err, c.want)
 		}
 	}
