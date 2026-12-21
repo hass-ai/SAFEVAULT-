@@ -44,7 +44,7 @@ soit une synchronisation disque par fichier (environ 27 ms). Au-delà d'environ
 
 Après le correctif, il reste environ 0,25 ms par fichier. Prepare atteint les 30 s vers
 170 000 fichiers ; au-delà, il faut les leviers 2 ou 3 ci-dessous. Avec `T = 10 min` et
-100 000 fichiers, le renouvellement occupe 4 % du temps. Sur de vraies machines,
+100 000 fichiers, le renouvellement occupe 4 % du temps : trop pour la règle ci-dessous. Sur de vraies machines,
 chaque nœud a son propre disque et son propre processeur : ces chiffres sont un majorant.
 
 ## Règle de choix
@@ -59,7 +59,12 @@ bien plus souvent que l'on ne réinstalle n'apporte presque rien.
 **Plancher, fixé par le coût.** Avec `D` la durée d'un renouvellement :
 
 - `D < stepTimeout`, sans quoi aucune époque n'aboutit ;
-- `D ≤ 10 % de T`, pour que les dépôts restent disponibles.
+- `D ≤ 1 % de T`, pour que les dépôts restent disponibles : un dépôt refusé pendant un
+  renouvellement n'est pas réessayé par le client, donc 99 % des dépôts doivent passer.
+  Si le client réessaie un jour les dépôts refusés, `D ≤ 10 % de T` suffira.
+
+Exemples : 10 000 fichiers (`D` = 2,6 s) donnent `T ≥ 4,3 min` ; 100 000 fichiers
+(`D` = 24 s) donnent `T ≥ 40 min`. Proposition : `T = 1 h`.
 
 On prend `T` proche du plafond. Si le plancher dépasse le plafond, on ne sacrifie pas
 la sécurité : on change l'architecture (ci-dessous).
